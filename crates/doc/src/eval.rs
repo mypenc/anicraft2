@@ -247,7 +247,8 @@ pub fn evaluate(doc: &Document, frame: u32) -> DisplayList {
 fn add_scene3d(doc: &Document, frame: u32, out: &mut DisplayList) {
     let (w, h) = (doc.stage.width as f32, doc.stage.height as f32);
     let zoom = h / 8.0;
-    for face in doc.library_tree.scene.project(frame) {
+    for (rgb, face) in doc.library_tree.scene.project(frame) {
+        let [r, g, b] = rgb.map(|c| f32::from(c) / 255.0);
         let mut path = Path::new();
         for (i, (x, y)) in face.into_iter().enumerate() {
             let p = Vec2::new(w / 2.0 + x * zoom, h / 2.0 + y * zoom);
@@ -256,7 +257,7 @@ fn add_scene3d(doc: &Document, frame: u32, out: &mut DisplayList) {
         path.close();
         let path = Arc::new(path);
         for outline in [None, Some(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 })] {
-            out.items.push(DisplayItem { path: path.clone(), transform: Affine::IDENTITY, fill: Some(Paint::Solid(Rgba { r: 0.95, g: 0.62, b: 0.3, a: 1.0 })), stroke: None, fill_rule: FillRule::NonZero, color: Default::default(), layer: LayerId(0), element: ElementId(0), outline, clip: None, masks: None, guide: false, group: None, image: None, smooth: true, warp: None, joins: false });
+            out.items.push(DisplayItem { path: path.clone(), transform: Affine::IDENTITY, fill: Some(Paint::Solid(Rgba { r, g, b, a: 1.0 })), stroke: None, fill_rule: FillRule::NonZero, color: Default::default(), layer: LayerId(0), element: ElementId(0), outline, clip: None, masks: None, guide: false, group: None, image: None, smooth: true, warp: None, joins: false });
         }
     }
 }

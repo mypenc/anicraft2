@@ -24,6 +24,8 @@ impl Pose {
     }
 }
 
+pub const TOON: [u8;3] = [242,158,77];
+
 pub type Keys = std::collections::BTreeMap<u32,Pose>;
 
 // linear tween between the keys around a frame, held outside them
@@ -47,6 +49,8 @@ pub struct Obj {
     pub mesh: Mesh,
     pub pose: Pose,
     pub keys: Keys,
+    #[serde(default)]
+    pub color: Option<[u8;3]>,
 }
 
 #[derive(Clone,Debug,Default,PartialEq,Serialize,Deserialize)]
@@ -57,7 +61,7 @@ pub struct Scene {
 impl Scene {
     pub fn is_empty(&self) -> bool { self.objs.is_empty() && self.cam.is_empty() }
     // faces in screen units (y down), far to near
-    pub fn project(&self,f: u32) -> Vec<Vec<(f32,f32)>> {
+    pub fn project(&self,f: u32) -> Vec<([u8;3],Vec<(f32,f32)>)> {
         let cam = pose_at(&self.cam,f).unwrap_or(Pose{rot: [25.0,30.0,0.0], ..Pose::default()});
         let (sp,cp) = cam.rot[0].to_radians().sin_cos();
         let (sy,cy) = cam.rot[1].to_radians().sin_cos();
@@ -71,11 +75,11 @@ impl Scene {
             }).collect();
             for face in &o.mesh.faces {
                 let d = face.iter().map(|&k| pts[k].2).sum::<f32>()/face.len() as f32;
-                faces.push((d,face.iter().map(|&k| (pts[k].0,pts[k].1)).collect::<Vec<_>>()));
+                faces.push((d,o.color.unwrap_or(TOON),face.iter().map(|&k| (pts[k].0,pts[k].1)).collect::<Vec<_>>()));
             }
         }
         faces.sort_by(|a,b| a.0.total_cmp(&b.0));
-        faces.into_iter().map(|p| p.1).collect()
+        faces.into_iter().map(|p| (p.1,p.2)).collect()
     }
     pub fn checked(mut self) -> Option<Self> {
         if self.objs.len()>64 { return None; }

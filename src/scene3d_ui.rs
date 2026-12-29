@@ -37,6 +37,12 @@ pub fn show(app: &mut crate::app::App,ctx: &Context,mesh: &Mesh,open: &mut bool)
             if p!=was {
                 if o.keys.is_empty() { o.pose = p; } else { o.keys.insert(frame,p); }
             }
+            let mut rgb = o.color.unwrap_or(anicraft_mesh3d::scene::TOON);
+            ui.horizontal(|ui| {
+                ui.label("Colour");
+                if ui.color_edit_button_srgb(&mut rgb).changed() { o.color = Some(rgb); }
+                drag |= ui.input(|i| i.pointer.primary_down()) && egui::Popup::is_any_open(ui.ctx());
+            });
             ui.horizontal(|ui| {
                 if ui.button(format!("Key object at frame {}",frame+1)).clicked() { o.keys.insert(frame,p); }
                 if ui.button("Delete key").clicked() { o.keys.remove(&frame); }
@@ -69,13 +75,13 @@ pub fn show(app: &mut crate::app::App,ctx: &Context,mesh: &Mesh,open: &mut bool)
             }).collect();
             for f in &o.mesh.faces {
                 let d = f.iter().map(|&k| pts[k].1).sum::<f32>()/f.len() as f32;
-                faces.push((d,i,f.iter().map(|&k| pts[k].0).collect::<Vec<_>>()));
+                faces.push((d,i,o.color.unwrap_or(anicraft_mesh3d::scene::TOON),f.iter().map(|&k| pts[k].0).collect::<Vec<_>>()));
             }
         }
         faces.sort_by(|a,b| a.0.total_cmp(&b.0));
-        for (_,i,pts) in faces {
-            let fill = if i==sel { vis.selection.bg_fill } else { vis.widgets.inactive.bg_fill };
-            paint.add(Shape::convex_polygon(pts,fill,Stroke::new(1.0,vis.text_color())));
+        for (_,i,[r,g,b],pts) in faces {
+            let line = if i==sel { vis.selection.bg_fill } else { vis.text_color() };
+            paint.add(Shape::convex_polygon(pts,egui::Color32::from_rgb(r,g,b),Stroke::new(1.0,line)));
         }
     });
     ctx.data_mut(|d| d.insert_temp(sel_id,sel));
