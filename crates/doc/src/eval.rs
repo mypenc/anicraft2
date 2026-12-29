@@ -299,17 +299,22 @@ fn draw_3d(doc: &Document, scene: &anicraft_mesh3d::scene::Scene, frame: u32, ar
     }
 }
 
-// a hair bigger, so neighbouring pieces leave no anti-aliasing seam
+// every edge pushed out by about a pixel, so neighbouring pieces leave no anti-aliasing seam
 fn grown(pts: &[Vec2]) -> Vec<Vec2> {
     let n = pts.len().max(1) as f32;
     let (x, y) = pts.iter().fold((0.0, 0.0), |s, p| (s.0 + p.x / n, s.1 + p.y / n));
-    pts.iter()
-        .map(|p| {
-            let (dx, dy) = (p.x - x, p.y - y);
-            let len = (dx * dx + dy * dy).sqrt().max(1e-3);
-            Vec2::new(p.x + dx / len * 0.6, p.y + dy / len * 0.6)
+    // the distance from the middle to the nearest edge
+    let near = (0..pts.len())
+        .filter_map(|k| {
+            let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            let len = (dx * dx + dy * dy).sqrt();
+            (len > 1e-3).then(|| ((x - a.x) * dy - (y - a.y) * dx).abs() / len)
         })
-        .collect()
+        .fold(f32::MAX, f32::min);
+    // slivers are limited, so a thin piece can't balloon
+    let by = 1.0 + 1.0 / near.clamp(1.0, f32::MAX);
+    pts.iter().map(|p| Vec2::new(x + (p.x - x) * by, y + (p.y - y) * by)).collect()
 }
 
 /// The square of a graphic, in its own units, that covers a whole texture.
