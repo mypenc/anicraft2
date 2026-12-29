@@ -53,7 +53,7 @@ impl Mesh {
     pub fn cone() -> Self { Self::lathe(&[(0.001,-1.0),(1.0,-1.0),(0.001,1.0)]) }
     pub fn cylinder() -> Self { Self::lathe(&[(0.001,-1.0),(1.0,-1.0),(1.0,1.0),(0.001,1.0)]) }
     pub fn from_obj(text: &str) -> Option<Self> {
-        let (mut verts,mut faces) = (Vec::new(),Vec::new());
+        let (mut verts,mut faces,mut vt,mut uvs) = (Vec::new(),Vec::new(),Vec::<[f32;2]>::new(),Vec::new());
         for line in text.lines() {
             let mut w = line.split_whitespace();
             match w.next() {
@@ -61,11 +61,26 @@ impl Mesh {
                     let c: Vec<f32> = w.take(3).filter_map(|x| x.parse().ok()).collect();
                     verts.push(<V3>::try_from(c).ok()?);
                 }
-                Some("f") => faces.push(w.map(|x| x.split('/').next()?.parse::<usize>().ok()?.checked_sub(1)).collect::<Option<Vec<_>>>()?),
+                Some("vt") => {
+                    let c: Vec<f32> = w.take(2).filter_map(|x| x.parse().ok()).collect();
+                    vt.push([c.first().copied()?,1.0-c.get(1).copied().unwrap_or(0.0)]);
+                }
+                Some("f") => {
+                    let (mut face,mut uv) = (Vec::new(),Vec::new());
+                    for x in w {
+                        let mut part = x.split('/');
+                        face.push(part.next()?.parse::<usize>().ok()?.checked_sub(1)?);
+                        if let Some(t) = part.next().and_then(|t| t.parse::<usize>().ok()).and_then(|t| vt.get(t.checked_sub(1)?)) { uv.push(*t); }
+                    }
+                    faces.push(face);
+                    uvs.push(uv);
+                }
                 _ => {}
             }
         }
-        Self::new(verts,faces).checked()
+        let mut m = Self::new(verts,faces);
+        if !vt.is_empty() { m.uvs = uvs; }
+        m.checked()
     }
     // stored coordinates when they fit the face, else a flat projection along its main axis
     pub fn face_uv(&self,i: usize) -> Vec<[f32;2]> {

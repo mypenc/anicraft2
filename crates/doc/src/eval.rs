@@ -263,11 +263,64 @@ fn draw_3d(doc: &Document, scene: &anicraft_mesh3d::scene::Scene, frame: u32, cx
         let [r, g, b] = face.rgb.map(|c| f32::from(c) / 255.0);
         let pts: Vec<Vec2> = face.pts.iter().map(|&(x, y)| Vec2::new(x * UNIT_3D, y * UNIT_3D)).collect();
         let path = Arc::new(polygon(&pts));
+        let tex = face.tex;
         let item = DisplayItem { path, transform: cx.xf, fill: Some(Paint::Solid(Rgba { r, g, b, a: 1.0 })), stroke: None, fill_rule: FillRule::NonZero, color: cx.color, layer, element, outline: cx.outline, clip: cx.clip, masks: cx.masks, guide: cx.guide, group: cx.group, image: None, smooth: true, warp: None, joins: false };
         let ink = DisplayItem { fill: None, stroke: Some(Stroke::new(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, 1.5)), ..item.clone() };
-        out.items.push(item);
+        out.items.push(item.clone());
         if cx.masks.is_none() {
+            if let Some(tex) = tex {
+                draw_texture(doc, tex, &pts, &face.uv, frame, cx, &item, out);
+            }
             out.items.push(ink);
+        }
+    }
+}
+
+/// The square of a graphic, in its own units, that covers a whole texture.
+pub const TEXTURE_SIZE: f32 = 256.0;
+
+// the affine that carries triangle `from` onto triangle `to`
+fn triangle_map(from: [Vec2; 3], to: [Vec2; 3]) -> Option<Affine> {
+    let basis = |[a, b, c]: [Vec2; 3]| Affine { m: [b.x - a.x, b.y - a.y, c.x - a.x, c.y - a.y, a.x, a.y] };
+    Some(basis(to).mul(&basis(from).inverse()?))
+}
+
+// lays a bitmap or a graphic over a face, one triangle at a time
+#[allow(clippy::too_many_arguments)]
+fn draw_texture(doc: &Document, tex: anicraft_mesh3d::scene::Tex, pts: &[Vec2], uv: &[[f32; 2]], frame: u32, cx: &Ctx<'_>, base: &DisplayItem, out: &mut DisplayList) {
+    use anicraft_mesh3d::scene::Tex;
+    let bitmap = match tex {
+        Tex::Bitmap(id) => doc.bitmap(crate::BitmapId(id)),
+        Tex::Graphic(_) => None,
+    };
+    let graphic = match tex {
+        Tex::Graphic(id) if cx.depth < 8 => cx.work.symbol(doc, SymbolId(id)),
+        _ => None,
+    };
+    let (w, h) = bitmap.map_or((TEXTURE_SIZE, TEXTURE_SIZE), |b| (b.width as f32, b.height as f32));
+    for k in 1..pts.len().saturating_sub(1) {
+        let corners = [0, k, k + 1];
+        let (Some(to), Some(from)) = (
+            corners.iter().map(|&i| pts.get(i).copied()).collect::<Option<Vec<_>>>(),
+            corners.iter().map(|&i| uv.get(i).map(|t| Vec2::new(t[0] * w, t[1] * h))).collect::<Option<Vec<_>>>(),
+        ) else {
+            return;
+        };
+        let (Ok(to), Ok(from)) = (<[Vec2; 3]>::try_from(to), <[Vec2; 3]>::try_from(from)) else { return };
+        let Some(map) = triangle_map(from, to) else { continue };
+        if !cx.work.spend(1) {
+            return;
+        }
+        let path = Arc::new(polygon(&to));
+        if let Some(b) = bitmap {
+            let fill = Some(Paint::Bitmap { bitmap: b.id, repeat: true, matrix: map });
+            out.items.push(DisplayItem { path, fill, image: b.pixels(), smooth: b.smoothing, ..base.clone() });
+        } else if let Some(sym) = graphic {
+            let clip = out.clip_parents.len() as u32;
+            out.clip_parents.push(cx.clip);
+            out.items.push(DisplayItem { path, masks: Some(clip), ..base.clone() });
+            let inner = Ctx { xf: cx.xf.mul(&map), clip: Some(clip), depth: cx.depth + 1, slice: None, ..*cx };
+            eval_timeline(doc, &sym.timeline, frame % sym.timeline.frame_count().max(1), &inner, out, None);
         }
     }
 }

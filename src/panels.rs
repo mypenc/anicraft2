@@ -1327,6 +1327,9 @@ fn selection_actions(app: &mut App, ui: &mut egui::Ui, all: &[std::sync::Arc<ani
 
 fn selection_props(app: &mut App, ui: &mut egui::Ui, e: &anicraft_engine::doc::Element, all: &[std::sync::Arc<anicraft_engine::doc::Element>], header_actions: bool, m: &crate::mixed::Mixed) {
     let many = all.len() > 1;
+    if let ElementKind::Symbol { symbol, .. } = &e.kind {
+        crate::mesh3d_ui::material_rows(app, ui, symbol.0);
+    }
     // Members of an armature (ADR 0084): their bones place them, so only the look is edited
     // here, in place on every pose.
     let tl = app.s.timeline();

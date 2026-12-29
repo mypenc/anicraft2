@@ -92,6 +92,56 @@ pub fn keys(ctx: &Context) {
     save(ctx,v);
 }
 
+// a file named beside the model; never follows a path out of its folder
+#[cfg(not(target_arch = "wasm32"))]
+fn beside(model: &std::path::Path,name: &str) -> Option<Vec<u8>> {
+    let file = model.parent()?.join(std::path::Path::new(name.trim()).file_name()?);
+    if !std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len()<16_000_000) { return None; }
+    std::fs::read(file).ok()
+}
+
+// the first diffuse map of the OBJ's material library
+#[cfg(not(target_arch = "wasm32"))]
+fn obj_texture(model: &std::path::Path,obj: &str) -> Option<Vec<u8>> {
+    let lib = obj.lines().find_map(|l| l.strip_prefix("mtllib "))?;
+    let mtl = String::from_utf8(beside(model,lib)?).ok()?;
+    let map = mtl.lines().find_map(|l| l.trim().strip_prefix("map_Kd "))?;
+    beside(model,map.split_whitespace().last()?)
+}
+
+/// The meshD / threeD material rows in Properties.
+pub fn material_rows(app: &mut crate::app::App,ui: &mut egui::Ui,symbol: u64) {
+    use anicraft_mesh3d::scene::{TOON,Tex};
+    let Some(item) = app.s.doc.library_tree.items3d.get(&symbol) else { return };
+    let objs: Vec<_> = item.scene.objs.iter().map(|o| (o.name.clone(),o.tex,o.color.unwrap_or(TOON),o.glow.unwrap_or(1.0))).collect();
+    let mut choices: Vec<(Option<Tex>,String)> = vec![(None,"Colour only".into())];
+    choices.extend(app.s.doc.bitmaps.iter().map(|b| (Some(Tex::Bitmap(b.id.0)),format!("Bitmap: {}",b.name))));
+    choices.extend(app.s.doc.library.iter().filter(|s| !app.s.doc.library_tree.items3d.contains_key(&s.id.0)).map(|s| (Some(Tex::Graphic(s.id.0)),format!("Graphic: {}",s.name))));
+    ui.label(if item.flat { "meshD" } else { "threeD" });
+    let mut change = None;
+    for (i,(name,tex,mut color,mut glow)) in objs.into_iter().enumerate() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(name);
+            let current = choices.iter().find(|c| c.0==tex).map_or("Missing",|c| c.1.as_str());
+            egui::ComboBox::from_id_salt(("mesh_tex",i)).selected_text(current).show_ui(ui,|ui| {
+                for (value,label) in &choices {
+                    if ui.selectable_label(*value==tex,label).clicked() && *value!=tex {
+                        change = Some(serde_json::json!({"symbol": symbol, "object": i, "tex": value}));
+                    }
+                }
+            });
+            if ui.color_edit_button_srgb(&mut color).changed() {
+                change = Some(serde_json::json!({"symbol": symbol, "object": i, "color": color}));
+            }
+            let r = ui.add(egui::DragValue::new(&mut glow).range(0.0..=4.0).speed(0.02).prefix("emission "));
+            if r.changed() {
+                change = Some(serde_json::json!({"symbol": symbol, "object": i, "glow": glow}));
+            }
+        });
+    }
+    if let Some(p) = change { app.run("library.set_material",p); }
+}
+
 pub fn show(app: &mut crate::app::App,ctx: &Context) {
     let mut v = load(ctx);
     if !v.open { return; }
@@ -108,10 +158,13 @@ pub fn show(app: &mut crate::app::App,ctx: &Context) {
             #[cfg(not(target_arch = "wasm32"))]
             if ui.button("Import OBJ").clicked() && let Some(path) = rfd::FileDialog::new().add_filter("OBJ",&["obj"]).pick_file() {
                 let small = std::fs::metadata(&path).is_ok_and(|m| m.len()<8_000_000);
-                if small && let Some(m) = std::fs::read_to_string(&path).ok().and_then(|t| Mesh::from_obj(&t)) {
+                if small && let Ok(text) = std::fs::read_to_string(&path) && let Some(m) = Mesh::from_obj(&text) {
                     v.mark();
                     v.mesh = m;
                     v.op = None;
+                    v.name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("Mesh").to_string();
+                    let texture = obj_texture(&path,&text).map(|d| anicraft_engine::doc::base64_encode(&d));
+                    app.run("library.import_obj",serde_json::json!({"name": v.name, "obj": text, "texture": texture}));
                 }
             }
             ui.checkbox(&mut v.scene,"Scene");

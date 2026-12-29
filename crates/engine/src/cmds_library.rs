@@ -29,6 +29,8 @@ pub fn specs() -> Vec<CommandSpec> {
         c("library.new_folder", "New Folder", "", None, "{name? (default: the next free “Folder n”), parent?: folder id} → {folder, name}; names are unique within a folder (case aside) and can't hold “/”", true, new_folder),
         c("library.save_mesh", "Save 3D Mesh", "", None, "{name, mesh: {verts, faces}} saves a 3D mesh in the document, replacing one of the same name", true, save_mesh),
         c("library.save_3d", "Save 3D Item", "", None, "{name, flat: true for meshD | false for threeD, scene: {objs, cam}} → {symbol, name}: saves a 3D library item, replacing the 3D item of that name", true, save_3d),
+        c("library.import_obj", "Import OBJ as meshD", "", None, "{name, obj: OBJ text, texture?: base64 image} → {symbol, name, bitmap?}: a meshD item; the texture becomes a library bitmap", true, import_obj),
+        c("library.set_material", "Set meshD Material", "", None, "{symbol, object?: index (default 0), tex: {Bitmap: id} | {Graphic: id} | null, color?: [r, g, b], glow?: emission strength}", true, set_material),
         c("library.set_scene", "Edit 3D Scene", "", None, "{scene: {objs, cam}} replaces the document's 3D scene", true, set_scene),
         c("library.rename", "Rename", "", None, "{symbol | bitmap | sound | folder: id, name} renames a Library item or folder; the name must be free in its folder (case aside) and can't hold “/”", true, rename),
         c("library.move", "Move to Folder", "", None, "{items: [{symbol | bitmap | sound | folder: id}, ..], to: folder id | null (the top level)} moves items and folders (with what they hold) into a folder; a folder can't go inside itself, and a name the folder already has stops the move", true, move_to),
@@ -259,6 +261,50 @@ fn save_3d(s: &mut Session, p: &Value) -> Result<Value> {
     }
     Arc::make_mut(&mut s.doc.library_tree).items3d.insert(id.0, anicraft_mesh3d::scene::Item { flat, scene });
     Ok(json!({"symbol": id.0, "name": name}))
+}
+
+fn import_obj(s: &mut Session, p: &Value) -> Result<Value> {
+    let wanted = str_req(p, "name")?.to_string();
+    let mesh = anicraft_mesh3d::Mesh::from_obj(str_req(p, "obj")?).ok_or_else(|| EngineError::Param("not a usable OBJ mesh".into()))?;
+    let tex = match opt_str(p, "texture")? {
+        Some(data) => Some(add_texture(s, &wanted, anicraft_doc::base64_decode(data).ok_or_else(|| EngineError::Param("texture isn't base64".into()))?)?),
+        None => None,
+    };
+    let name = s.doc.check_name(None, &wanted, None).unwrap_or_else(|_| s.doc.numbered_name(None, "meshD", 1));
+    let obj = anicraft_mesh3d::scene::Obj { name: name.clone(), mesh, tex: tex.map(anicraft_mesh3d::scene::Tex::Bitmap), ..Default::default() };
+    let scene = anicraft_mesh3d::scene::Scene { objs: vec![obj], ..Default::default() };
+    let mut out = save_3d(s, &json!({"name": name, "flat": true, "scene": scene}))?;
+    out["bitmap"] = json!(tex);
+    Ok(out)
+}
+
+/// Adds image data to the library as a bitmap.
+fn add_texture(s: &mut Session, name: &str, data: Vec<u8>) -> Result<u64> {
+    let png = anicraft_doc::image_to_png(data).map_err(|_| EngineError::Param("the texture isn't a readable image".into()))?;
+    let id = s.doc.alloc_id();
+    let name = s.doc.numbered_name(None, &format!("{name} texture"), 1);
+    let bitmap = anicraft_doc::Bitmap::from_png(BitmapId(id), name, png).ok_or_else(|| EngineError::Param("the texture can't be decoded".into()))?;
+    s.doc.bitmaps.push(Arc::new(bitmap));
+    Ok(id)
+}
+
+fn set_material(s: &mut Session, p: &Value) -> Result<Value> {
+    let symbol = p.get("symbol").and_then(Value::as_u64).ok_or_else(|| EngineError::Param("symbol is required".into()))?;
+    let object = p.get("object").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let tex = match p.get("tex") {
+        None => None,
+        Some(v) => Some(serde_json::from_value::<Option<anicraft_mesh3d::scene::Tex>>(v.clone()).map_err(|_| EngineError::Param("tex is {Bitmap: id}, {Graphic: id} or null".into()))?),
+    };
+    let color = p.get("color").and_then(|v| serde_json::from_value::<[u8; 3]>(v.clone()).ok());
+    let glow = p.get("glow").and_then(Value::as_f64).map(|g| g.clamp(0.0, 4.0) as f32);
+    let obj = Arc::make_mut(&mut s.doc.library_tree).items3d.get_mut(&symbol).and_then(|i| i.scene.objs.get_mut(object));
+    let Some(obj) = obj else { return Err(EngineError::Param("no such 3D object".into())) };
+    if let Some(tex) = tex {
+        obj.tex = tex;
+    }
+    obj.color = color.or(obj.color);
+    obj.glow = glow.or(obj.glow);
+    Ok(json!({}))
 }
 
 fn save_mesh(s: &mut Session, p: &Value) -> Result<Value> {

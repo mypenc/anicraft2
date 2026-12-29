@@ -22,3 +22,20 @@ fn mesh_item_is_placed_and_tweened() {
     let dl = anicraft_doc::evaluate(&s.doc, 0);
     assert_eq!(dl.items.len(), 12);
 }
+
+#[test]
+fn mesh_texture_swaps_to_a_graphic() {
+    let mut s = Session::default();
+    let pixels = anicraft_doc::Bitmap::from_rgba(anicraft_doc::BitmapId(1), "t", 2, 2, vec![255; 16]).unwrap();
+    let texture = anicraft_doc::base64_encode(&pixels.png);
+    let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3";
+    let made = s.execute("library.import_obj", &json!({"name": "Tri", "obj": obj, "texture": texture})).unwrap();
+    assert_eq!(s.doc.bitmaps.len(), 1);
+    s.execute("library.place", &json!({"symbol": made["symbol"], "x": 100, "y": 100})).unwrap();
+    assert!(anicraft_doc::evaluate(&s.doc, 0).items.iter().any(|i| i.image.is_some()));
+    let g = s.execute("library.new_symbol", &json!({"name": "Skin", "edit": false})).unwrap();
+    s.execute("library.set_material", &json!({"symbol": made["symbol"], "tex": {"Graphic": g["symbol"]}})).unwrap();
+    let dl = anicraft_doc::evaluate(&s.doc, 0);
+    assert!(dl.items.iter().all(|i| i.image.is_none()));
+    assert!(dl.items.iter().any(|i| i.masks.is_some()));
+}
