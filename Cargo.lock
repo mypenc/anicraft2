@@ -244,6 +244,7 @@ dependencies = [
  "anicraft-geom",
  "anicraft-gpu",
  "anicraft-guide",
+ "anicraft-mesh3d",
  "anicraft-render",
  "arboard",
  "cpal",
@@ -429,6 +430,10 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "anicraft-mesh3d"
+version = "0.4.0"
 
 [[package]]
 name = "anicraft-plugins"

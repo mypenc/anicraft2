@@ -5481,10 +5481,12 @@ impl eframe::App for App {
     /// a recovery copy that fell due then was never written. The frame repeats both calls,
     /// so an edit made by hand is still autosaved from the frame that made it.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        crate::mesh3d_ui::keys(ctx);
         self.background_tick(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        crate::mesh3d_ui::show(ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
         if frame.wgpu_render_state().is_some() {
             crate::gpu_watch::check_device();
