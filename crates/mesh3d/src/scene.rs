@@ -77,6 +77,15 @@ pub struct Obj {
     /// The part of the graphic the texture spans: x, y, width, height (unset: 256 square).
     #[serde(default)]
     pub rect: Option<[f32;4]>,
+    /// soundD: the library sound this object emits.
+    #[serde(default)]
+    pub sound: Option<u64>,
+    /// soundD volume, 0 to 1; unset is 1.
+    #[serde(default)]
+    pub volume: Option<f32>,
+    /// soundD repeats for as long as its item is on the stage.
+    #[serde(default)]
+    pub looping: bool,
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Serialize,Deserialize)]

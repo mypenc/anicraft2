@@ -241,6 +241,26 @@ pub fn material_rows(app: &mut crate::app::App,ui: &mut egui::Ui,symbol: u64) {
         pose_rows(app,ui,symbol,Some(i),objs.get(i).map_or("",|o| o.0.as_str()),pose);
         if let Some(Some(ease)) = eases.get(i) { ease_row(app,ui,symbol,Some(i),*ease); }
     }
+    let speakers: Vec<_> = item.scene.objs.iter().enumerate().filter(|o| o.1.sound.is_some()).map(|(i,o)| (i,o.name.clone(),o.volume.unwrap_or(1.0),o.looping)).collect();
+    for (i,name,mut volume,mut looping) in speakers {
+        ui.push_id(("speaker",i),|ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(name);
+                let v = ui.add(egui::DragValue::new(&mut volume).range(0.0..=1.0).speed(0.01).prefix("volume "));
+                let l = ui.checkbox(&mut looping,"loop");
+                if v.changed() || l.changed() {
+                    app.run("library.set_speaker",serde_json::json!({"symbol": symbol, "object": i, "volume": volume, "loop": looping}));
+                }
+            });
+        });
+    }
+    let sounds: Vec<(u64,String)> = app.s.doc.sounds.iter().map(|s| (s.id.0,s.name.clone())).collect();
+    egui::ComboBox::from_id_salt("add_speaker").selected_text("+ soundD").show_ui(ui,|ui| {
+        if sounds.is_empty() { ui.label("Import a sound into the library first"); }
+        for (sound,name) in sounds {
+            if ui.button(name).clicked() { app.run("library.add_speaker",serde_json::json!({"sound": sound, "target": symbol})); }
+        }
+    });
     let art: Vec<(u64,String)> = app.s.doc.library.iter().filter(|s| s.id.0!=symbol && !app.s.doc.library_tree.items3d.contains_key(&s.id.0)).map(|s| (s.id.0,s.name.clone())).collect();
     egui::ComboBox::from_id_salt("add_plane").selected_text("+ 2D plane").show_ui(ui,|ui| {
         for (graphic,name) in art {
@@ -250,7 +270,8 @@ pub fn material_rows(app: &mut crate::app::App,ui: &mut egui::Ui,symbol: u64) {
     let Some(item) = app.s.doc.library_tree.items3d.get(&symbol) else { return };
     ui.label(if item.flat { "meshD: toon emission material" } else { "threeD: toon emission materials" });
     let mut change = None;
-    for (i,(name,tex,mut color,mut glow,mut ink)) in objs.into_iter().enumerate() {
+    let silent: Vec<bool> = app.s.doc.library_tree.items3d.get(&symbol).map(|item| item.scene.objs.iter().map(|o| o.sound.is_none()).collect()).unwrap_or_default();
+    for (i,(name,tex,mut color,mut glow,mut ink)) in objs.into_iter().enumerate().filter(|o| silent.get(o.0)!=Some(&false)) {
         ui.horizontal_wrapped(|ui| {
             ui.label(name);
             let current = choices.iter().find(|c| c.0==tex).map_or("Missing",|c| c.1.as_str());

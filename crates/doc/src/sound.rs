@@ -705,7 +705,9 @@ pub fn voices(doc: &Document, rate: u32) -> Vec<Voice> {
             out.push((sound, v));
         }
     }
-    out.into_iter().map(|(_, v)| v).collect()
+    let mut out: Vec<Voice> = out.into_iter().map(|(_, v)| v).collect();
+    out.extend(crate::speaker::voices(doc, rate));
+    out
 }
 
 /// A sound the interactive player reached: the keyframe it entered held it (ADR 0039).
@@ -750,12 +752,12 @@ pub fn trigger(doc: &Document, playing: &mut Vec<(SoundId, Voice)>, started: &[S
 
 /// Whether any keyframe in the document (scenes and symbols) has a sound.
 pub fn has_sounds(doc: &Document) -> bool {
-    doc.timelines().any(|tl| tl.layers.iter().any(|l| l.has_sounds()))
+    crate::speaker::any(doc) || doc.timelines().any(|tl| tl.layers.iter().any(|l| l.has_sounds()))
 }
 
 /// Whether any keyframe in the document has a stream sound (what scrubbing plays).
 pub fn has_streams(doc: &Document) -> bool {
-    doc.timelines().any(|tl| tl.layers.iter().any(|l| l.keyframes.iter().any(|k| k.sound.as_ref().is_some_and(|f| f.sync == SoundSync::Stream))))
+    crate::speaker::any(doc) || doc.timelines().any(|tl| tl.layers.iter().any(|l| l.keyframes.iter().any(|k| k.sound.as_ref().is_some_and(|f| f.sync == SoundSync::Stream))))
 }
 
 #[cfg(test)]

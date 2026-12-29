@@ -242,11 +242,14 @@ pub fn evaluate(doc: &Document, frame: u32) -> DisplayList {
     out
 }
 
+/// An instance's place on the stage.
+pub(crate) type Placement = Affine;
+
 /// Stage units per 3D unit.
 pub(crate) const UNIT_3D: f32 = 80.0;
 
 /// How many frames a 3D item runs: its keys, or its longest animated artwork.
-fn length_3d(doc: &Document, item: &anicraft_mesh3d::scene::Item) -> u32 {
+pub(crate) fn length_3d(doc: &Document, item: &anicraft_mesh3d::scene::Item) -> u32 {
     let art = item.scene.objs.iter().filter_map(|o| match o.tex {
         Some(anicraft_mesh3d::scene::Tex::Graphic(id)) => doc.symbol(SymbolId(id)).map(|s| s.timeline.frame_count()),
         _ => None,

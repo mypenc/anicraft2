@@ -22,6 +22,7 @@ mod filter;
 mod easing;
 mod effects;
 mod eval;
+mod speaker;
 pub mod field;
 mod hints;
 pub mod nine_slice;

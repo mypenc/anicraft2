@@ -97,3 +97,28 @@ fn animated_artwork_plays_on_a_plane() {
     assert_eq!(pixel(&doc_session, 1, 200, 200), [255, 255, 255]);
     assert_eq!(pixel(&doc_session, 2, 200, 200), [0, 255, 0]);
 }
+
+#[test]
+fn a_sound_on_the_left_is_louder_in_the_left_ear() {
+    let mut s = Session::default();
+    // one second of 8 kHz mono 16-bit
+    let mut wav = b"RIFF".to_vec();
+    wav.extend(16036u32.to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    for part in [&16u32.to_le_bytes()[..], &1u16.to_le_bytes(), &1u16.to_le_bytes(), &8000u32.to_le_bytes(), &16000u32.to_le_bytes(), &2u16.to_le_bytes(), &16u16.to_le_bytes()] {
+        wav.extend(part);
+    }
+    wav.extend(b"data");
+    wav.extend(16000u32.to_le_bytes());
+    wav.extend(std::iter::repeat_n(16u8, 16000));
+    let sound = anicraft_doc::sound::Sound::from_data(anicraft_doc::SoundId(7000), "beep", wav).unwrap();
+    s.doc.sounds.push(std::sync::Arc::new(sound));
+    let made = s.execute("library.add_speaker", &json!({"sound": 7000})).unwrap();
+    s.execute("library.set_pose", &json!({"symbol": made["symbol"], "object": 0, "frame": 0, "pose": {"pos": [-4.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0], "scale": 1.0}})).unwrap();
+    assert!(!anicraft_doc::sound::has_sounds(&s.doc), "not on the stage yet");
+    s.execute("library.place", &json!({"symbol": made["symbol"], "x": s.doc.stage.width / 2, "y": s.doc.stage.height / 2})).unwrap();
+    let voices = anicraft_doc::sound::voices(&s.doc, 8000);
+    let (left, right) = voices[0].envelope.as_ref().unwrap().gain(0);
+    assert!(left > right && right > 0.0, "{left} {right}");
+    assert!(anicraft_doc::sound::has_sounds(&s.doc));
+}

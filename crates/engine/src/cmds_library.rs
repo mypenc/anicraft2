@@ -35,6 +35,8 @@ pub fn specs() -> Vec<CommandSpec> {
         c("library.add_plane", "Add 2D Plane", "", None, "{graphic: symbol id, target?: 3D item id (default: a new threeD item)} → {symbol, object}: puts a graphic or movie clip in 3D as a flat animated card", true, add_plane),
         c("library.set_pose", "Pose 3D Object", "", None, "{symbol, object?: index (omit for the camera), pose: {pos, rot, scale}, frame, key?: bool}", true, set_pose),
         c("library.set_ease", "Ease 3D Keyframe", "", None, "{symbol, object?: index (omit for the camera), frame, ease: [family 0-8, direction 0-2] | null (linear)}: eases the motion from the key at or before the frame", true, set_ease),
+        c("library.add_speaker", "Add soundD", "", None, "{sound: library sound id, target?: 3D item id (default: a new threeD item)} → {symbol, object}: a sound placed in 3D, panned and faded by the camera", true, add_speaker),
+        c("library.set_speaker", "Set soundD", "", None, "{symbol, object, volume?: 0-1, loop?: bool}", true, set_speaker),
         c("library.set_uvs", "Edit meshD UVs", "", None, "{symbol, object?: index (default 0), uvs: per face, per corner [u, v]}", true, set_uvs),
         c("library.set_scene", "Edit 3D Scene", "", None, "{scene: {objs, cam}} replaces the document's 3D scene", true, set_scene),
         c("library.rename", "Rename", "", None, "{symbol | bitmap | sound | folder: id, name} renames a Library item or folder; the name must be free in its folder (case aside) and can't hold “/”", true, rename),
@@ -452,6 +454,43 @@ fn set_ease(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let Some((_, key)) = keys.range_mut(..=frame).next_back() else { return Err(EngineError::State("there is no keyframe to ease from".into())) };
     key.ease = ease;
+    Ok(json!({}))
+}
+
+fn add_speaker(s: &mut Session, p: &Value) -> Result<Value> {
+    let sound = p.get("sound").and_then(Value::as_u64).ok_or_else(|| EngineError::Param("sound is required".into()))?;
+    let label = s.doc.sound(SoundId(sound)).map(|x| x.name.clone()).ok_or_else(|| EngineError::Param("no such sound".into()))?;
+    let (mut item, name) = match p.get("target").and_then(Value::as_u64) {
+        Some(id) => {
+            let item = s.doc.library_tree.items3d.get(&id).cloned().ok_or_else(|| EngineError::Param("no such 3D item".into()))?;
+            let name = s.doc.symbol(SymbolId(id)).map(|y| y.name.clone()).ok_or_else(|| EngineError::Param("no such 3D item".into()))?;
+            (item, name)
+        }
+        None => {
+            let mut item = anicraft_mesh3d::scene::Item::default();
+            item.scene.cam.insert(0, Default::default());
+            (item, s.doc.numbered_name(None, &format!("{label} 3D"), 1))
+        }
+    };
+    if item.scene.objs.len() >= 64 {
+        return Err(EngineError::State("a 3D item holds at most 64 objects".into()));
+    }
+    let object = item.scene.objs.len();
+    item.scene.objs.push(anicraft_mesh3d::scene::Obj { name: format!("soundD {label}"), sound: Some(sound), ..Default::default() });
+    let mut out = save_3d(s, &json!({"name": name, "flat": false, "scene": item.scene}))?;
+    out["object"] = json!(object);
+    Ok(out)
+}
+
+fn set_speaker(s: &mut Session, p: &Value) -> Result<Value> {
+    let symbol = p.get("symbol").and_then(Value::as_u64).ok_or_else(|| EngineError::Param("symbol is required".into()))?;
+    let object = p.get("object").and_then(Value::as_u64).ok_or_else(|| EngineError::Param("object is required".into()))? as usize;
+    let volume = p.get("volume").and_then(Value::as_f64).map(|v| v.clamp(0.0, 1.0) as f32);
+    let looping = opt_bool(p, "loop")?;
+    let obj = Arc::make_mut(&mut s.doc.library_tree).items3d.get_mut(&symbol).and_then(|i| i.scene.objs.get_mut(object)).filter(|o| o.sound.is_some());
+    let Some(obj) = obj else { return Err(EngineError::Param("no such soundD".into())) };
+    obj.volume = volume.or(obj.volume);
+    obj.looping = looping.unwrap_or(obj.looping);
     Ok(json!({}))
 }
 

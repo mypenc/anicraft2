@@ -127,6 +127,18 @@ fn order(polys: Vec<Poly>) -> Vec<Poly> {
     out
 }
 
+/// A world point as the camera has it: x right, y up, z towards the eye.
+pub fn camera_space(cam: &Pose,world: V3) -> V3 {
+    let (sp,cp) = cam.rot[0].to_radians().sin_cos();
+    let (sy,cy) = cam.rot[1].to_radians().sin_cos();
+    let (sr,cr) = cam.rot[2].to_radians().sin_cos();
+    // the camera looks at its position
+    let [x,y,z] = [world[0]-cam.pos[0],world[1]-cam.pos[1],world[2]-cam.pos[2]];
+    let depth = z*cy-x*sy;
+    let (x,y,z) = (x*cy+z*sy,y*cp-depth*sp,y*sp+depth*cp);
+    [x*cr-y*sr,x*sr+y*cr,z]
+}
+
 /// Perspective scale at a camera space depth (larger is nearer).
 pub fn lens(depth: f32) -> f32 { EYE/(EYE-depth.min(NEAR)) }
 
@@ -139,20 +151,10 @@ impl Scene {
     // faces in screen units (y down), far to near
     pub fn project(&self,f: u32) -> Vec<Face> {
         let cam = pose_at(&self.cam,f).unwrap_or(Pose{rot: [25.0,30.0,0.0], ..Pose::default()});
-        let (sp,cp) = cam.rot[0].to_radians().sin_cos();
-        let (sy,cy) = cam.rot[1].to_radians().sin_cos();
-        let (sr,cr) = cam.rot[2].to_radians().sin_cos();
         let mut polys = Vec::new();
         for (oi,o) in self.objs.iter().enumerate() {
             let pose = pose_at(&o.keys,f).unwrap_or(o.pose);
-            let pts: Vec<V3> = o.mesh.verts.iter().map(|&v| {
-                let [x,y,z] = pose.apply(v);
-                // the camera looks at its position
-                let [x,y,z] = [x-cam.pos[0],y-cam.pos[1],z-cam.pos[2]];
-                let depth = z*cy-x*sy;
-                let (x,y,z) = (x*cy+z*sy,y*cp-depth*sp,y*sp+depth*cp);
-                [x*cr-y*sr,x*sr+y*cr,z]
-            }).collect();
+            let pts: Vec<V3> = o.mesh.verts.iter().map(|&v| camera_space(&cam,pose.apply(v))).collect();
             for (i,face) in o.mesh.faces.iter().enumerate() {
                 let uv = o.mesh.face_uv(i);
                 let Some(c) = face.iter().zip(&uv).map(|(&k,&uv)| pts.get(k).map(|&p| Corner{p,uv,edge: true})).collect::<Option<Vec<_>>>() else { continue };
