@@ -47,7 +47,9 @@ pub fn read(data: &[u8],format: &str,files: &BTreeMap<String,Vec<u8>>) -> Result
             let mut mesh = Mesh::default();
             let mut map = BTreeMap::new();
             let mut at = 0;
-            for &size in &part.face_sizes {
+            // no sizes means every face is a triangle
+            let sizes = if part.face_sizes.is_empty() { vec![3; part.corners.len()/3] } else { part.face_sizes.clone() };
+            for &size in &sizes {
                 let Some(corners) = part.corners.get(at..at+size as usize) else { break };
                 at += size as usize;
                 if !(3..=64).contains(&corners.len()) { continue; }
