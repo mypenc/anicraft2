@@ -48,6 +48,11 @@ pub fn keys(ctx: &Context) {
                 v.mark();
                 v.mesh.extrude(0.5);
             }
+            if hit(ctx,none,Key::B) { //face bevel
+                v.mark();
+                v.mesh.extrude(0.2);
+                v.mesh.scale([0.75;3],0.0);
+            }
             if hit(ctx,none,Key::Delete) {
                 v.mark();
                 v.mesh.delete();
@@ -102,7 +107,7 @@ pub fn show(app: &mut crate::app::App,ctx: &Context) {
             ui.checkbox(&mut v.soft,"Proportional (O)");
             ui.add(egui::Slider::new(&mut v.radius,0.1..=8.0).text("size"));
         });
-        ui.label("1/2/3 vert/edge/face, A all, G move, R rotate, S scale, E extrude, Del, Ctrl+Z, X/Y/Z axis, M mirror, Ctrl +/- more/less, right-drag orbit");
+        ui.label("1/2/3 vert/edge/face, A all, G move, R rotate, S scale, E extrude, B bevel face, Del, Ctrl+Z, X/Y/Z axis, M mirror, Ctrl +/- more/less, right-drag orbit");
         ui.horizontal_wrapped(|ui| {
             ui.text_edit_singleline(&mut v.name);
             if ui.button("Save to document").clicked() {

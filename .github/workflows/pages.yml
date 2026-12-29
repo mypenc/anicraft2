@@ -1,0 +1,40 @@
+name: pages
+on:
+  push:
+    branches: [feat/mesh3d]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - id: ver
+        run: echo "v=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@${{ steps.ver.outputs.v }}
+      - name: build
+        shell: bash
+        run: |
+          set -o pipefail
+          packaging/web/package.sh 2>&1 | tee log.txt || {
+            msg=$(grep -E -A12 '^error' log.txt | head -60)
+            echo "::error::${msg//$'\n'/%0A}"
+            exit 1
+          }
+      - name: publish to gh-pages
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd web
+          touch .nojekyll
+          git init -q -b gh-pages
+          git add -A -f
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm deploy
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" gh-pages
