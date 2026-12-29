@@ -299,22 +299,30 @@ fn draw_3d(doc: &Document, scene: &anicraft_mesh3d::scene::Scene, frame: u32, ar
     }
 }
 
-// every edge pushed out by about a pixel, so neighbouring pieces leave no anti-aliasing seam
+// every edge pushed out by under a pixel, so neighbouring pieces leave no anti-aliasing seam
 fn grown(pts: &[Vec2]) -> Vec<Vec2> {
-    let n = pts.len().max(1) as f32;
-    let (x, y) = pts.iter().fold((0.0, 0.0), |s, p| (s.0 + p.x / n, s.1 + p.y / n));
-    // the distance from the middle to the nearest edge
-    let near = (0..pts.len())
-        .filter_map(|k| {
-            let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
-            let (dx, dy) = (b.x - a.x, b.y - a.y);
-            let len = (dx * dx + dy * dy).sqrt();
-            (len > 1e-3).then(|| ((x - a.x) * dy - (y - a.y) * dx).abs() / len)
+    let n = pts.len();
+    // the sign of the area says which side is out
+    let turn = (0..n).map(|k| pts[k].x * pts[(k + 1) % n].y - pts[(k + 1) % n].x * pts[k].y).sum::<f32>().signum();
+    let out = |a: Vec2, b: Vec2| {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let len = (dx * dx + dy * dy).sqrt().max(1e-6);
+        (turn * dy / len, -turn * dx / len)
+    };
+    (0..n)
+        .map(|k| {
+            let p = pts[k];
+            let (a, b) = (out(pts[(k + n - 1) % n], p), out(p, pts[(k + 1) % n]));
+            let scale = 0.8 / (1.0 + a.0 * b.0 + a.1 * b.1).max(0.1);
+            let (mut x, mut y) = ((a.0 + b.0) * scale, (a.1 + b.1) * scale);
+            // a sharp corner is held back, or it would throw a spike
+            let len = (x * x + y * y).sqrt();
+            if len > 1.5 {
+                (x, y) = (x * 1.5 / len, y * 1.5 / len);
+            }
+            Vec2::new(p.x + x, p.y + y)
         })
-        .fold(f32::MAX, f32::min);
-    // slivers are limited, so a thin piece can't balloon
-    let by = 1.0 + 1.0 / near.clamp(1.0, f32::MAX);
-    pts.iter().map(|p| Vec2::new(x + (p.x - x) * by, y + (p.y - y) * by)).collect()
+        .collect()
 }
 
 /// The square of a graphic, in its own units, that covers a whole texture.
