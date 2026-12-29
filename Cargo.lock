@@ -349,6 +349,7 @@ dependencies = [
  "craft-gif",
  "craft-image-codecs",
  "craft-media",
+ "craft-mesh",
  "craft-psd",
  "craft-video",
  "craft-webp",
@@ -1963,6 +1964,17 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=ab3f6a7693b1012044e97451f6c4ac07919c92d5#ab3f6a7693b1012044e97451f6c4ac07919c92d5"
 dependencies = [
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "craft-mesh"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=ab3f6a7693b1012044e97451f6c4ac07919c92d5#ab3f6a7693b1012044e97451f6c4ac07919c92d5"
+dependencies = [
+ "craft-zip",
+ "rayon",
+ "serde_json",
+ "zlib-rs",
 ]
 
 [[package]]

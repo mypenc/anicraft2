@@ -438,7 +438,7 @@ pub fn viewport(app: &mut crate::app::App,ui: &mut egui::Ui) -> bool {
     faces.sort_by(|a,b| middle(a).total_cmp(&middle(b)));
     let chosen = |i: usize| v.mesh.sel.get(i)==Some(&true);
     for f in faces {
-        let fill = if f.iter().all(|&i| chosen(i)) { vis.selection.bg_fill.gamma_multiply(0.6) } else { vis.widgets.inactive.bg_fill };
+        let fill = if f.iter().all(|&i| chosen(i)) { vis.selection.bg_fill } else { vis.widgets.inactive.bg_fill };
         // triangles without feathering: thin faces can't throw spikes
         let mut tri = egui::Mesh::default();
         for &i in f { tri.colored_vertex(pts[i],if v.xray { fill.gamma_multiply(0.3) } else { fill }); }
