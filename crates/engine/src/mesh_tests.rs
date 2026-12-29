@@ -19,6 +19,6 @@ fn mesh_item_is_placed_and_tweened() {
     let scene = anicraft_mesh3d::scene::Scene { objs: vec![obj], ..Default::default() };
     let saved = s.execute("library.save_3d", &serde_json::json!({"name": "Box", "flat": true, "scene": scene})).unwrap();
     s.execute("library.place", &serde_json::json!({"symbol": saved["symbol"], "x": 200, "y": 200})).unwrap();
-    let dl = anicraft_doc::eval::evaluate(&s.doc, 0);
+    let dl = anicraft_doc::evaluate(&s.doc, 0);
     assert_eq!(dl.items.len(), 12);
 }
