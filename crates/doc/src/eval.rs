@@ -264,14 +264,20 @@ fn draw_3d(doc: &Document, scene: &anicraft_mesh3d::scene::Scene, frame: u32, cx
         let pts: Vec<Vec2> = face.pts.iter().map(|&(x, y)| Vec2::new(x * UNIT_3D, y * UNIT_3D)).collect();
         let path = Arc::new(polygon(&pts));
         let tex = face.tex;
+        let (glow, width) = (face.glow, face.ink);
         let item = DisplayItem { path, transform: cx.xf, fill: Some(Paint::Solid(Rgba { r, g, b, a: 1.0 })), stroke: None, fill_rule: FillRule::NonZero, color: cx.color, layer, element, outline: cx.outline, clip: cx.clip, masks: cx.masks, guide: cx.guide, group: cx.group, image: None, smooth: true, warp: None, joins: false };
-        let ink = DisplayItem { fill: None, stroke: Some(Stroke::new(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, 1.5)), ..item.clone() };
+        let ink = DisplayItem { fill: None, stroke: Some(Stroke::new(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, width)), ..item.clone() };
         out.items.push(item.clone());
         if cx.masks.is_none() {
             if let Some(tex) = tex {
-                draw_texture(doc, tex, &pts, &face.uv, frame, cx, &item, out);
+                // emission lights the texture too
+                let lit = Ctx { color: cx.color.concat(&ColorTransform { mul: [glow, glow, glow, 1.0], add: [0.0; 4] }), ..*cx };
+                let base = DisplayItem { color: lit.color, ..item.clone() };
+                draw_texture(doc, tex, &pts, &face.uv, frame, &lit, &base, out);
             }
-            out.items.push(ink);
+            if width > 0.0 {
+                out.items.push(ink);
+            }
         }
     }
 }

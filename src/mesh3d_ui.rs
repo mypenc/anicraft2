@@ -113,13 +113,13 @@ fn obj_texture(model: &std::path::Path,obj: &str) -> Option<Vec<u8>> {
 pub fn material_rows(app: &mut crate::app::App,ui: &mut egui::Ui,symbol: u64) {
     use anicraft_mesh3d::scene::{TOON,Tex};
     let Some(item) = app.s.doc.library_tree.items3d.get(&symbol) else { return };
-    let objs: Vec<_> = item.scene.objs.iter().map(|o| (o.name.clone(),o.tex,o.color.unwrap_or(TOON),o.glow.unwrap_or(1.0))).collect();
+    let objs: Vec<_> = item.scene.objs.iter().map(|o| (o.name.clone(),o.tex,o.color.unwrap_or(TOON),o.glow.unwrap_or(1.0),o.ink.unwrap_or(1.5))).collect();
     let mut choices: Vec<(Option<Tex>,String)> = vec![(None,"Colour only".into())];
     choices.extend(app.s.doc.bitmaps.iter().map(|b| (Some(Tex::Bitmap(b.id.0)),format!("Bitmap: {}",b.name))));
     choices.extend(app.s.doc.library.iter().filter(|s| !app.s.doc.library_tree.items3d.contains_key(&s.id.0)).map(|s| (Some(Tex::Graphic(s.id.0)),format!("Graphic: {}",s.name))));
-    ui.label(if item.flat { "meshD" } else { "threeD" });
+    ui.label(if item.flat { "meshD: toon emission material" } else { "threeD: toon emission materials" });
     let mut change = None;
-    for (i,(name,tex,mut color,mut glow)) in objs.into_iter().enumerate() {
+    for (i,(name,tex,mut color,mut glow,mut ink)) in objs.into_iter().enumerate() {
         ui.horizontal_wrapped(|ui| {
             ui.label(name);
             let current = choices.iter().find(|c| c.0==tex).map_or("Missing",|c| c.1.as_str());
@@ -136,6 +136,10 @@ pub fn material_rows(app: &mut crate::app::App,ui: &mut egui::Ui,symbol: u64) {
             let r = ui.add(egui::DragValue::new(&mut glow).range(0.0..=4.0).speed(0.02).prefix("emission "));
             if r.changed() {
                 change = Some(serde_json::json!({"symbol": symbol, "object": i, "glow": glow}));
+            }
+            let r = ui.add(egui::DragValue::new(&mut ink).range(0.0..=16.0).speed(0.05).prefix("ink "));
+            if r.changed() {
+                change = Some(serde_json::json!({"symbol": symbol, "object": i, "ink": ink}));
             }
         });
     }

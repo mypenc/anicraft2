@@ -30,7 +30,7 @@ pub fn specs() -> Vec<CommandSpec> {
         c("library.save_mesh", "Save 3D Mesh", "", None, "{name, mesh: {verts, faces}} saves a 3D mesh in the document, replacing one of the same name", true, save_mesh),
         c("library.save_3d", "Save 3D Item", "", None, "{name, flat: true for meshD | false for threeD, scene: {objs, cam}} → {symbol, name}: saves a 3D library item, replacing the 3D item of that name", true, save_3d),
         c("library.import_obj", "Import OBJ as meshD", "", None, "{name, obj: OBJ text, texture?: base64 image} → {symbol, name, bitmap?}: a meshD item; the texture becomes a library bitmap", true, import_obj),
-        c("library.set_material", "Set meshD Material", "", None, "{symbol, object?: index (default 0), tex: {Bitmap: id} | {Graphic: id} | null, color?: [r, g, b], glow?: emission strength}", true, set_material),
+        c("library.set_material", "Set meshD Material", "", None, "{symbol, object?: index (default 0), tex: {Bitmap: id} | {Graphic: id} | null, color?: [r, g, b], glow?: toon emission strength (no lights or shadows), ink?: outline width, 0 for none}", true, set_material),
         c("library.set_uvs", "Edit meshD UVs", "", None, "{symbol, object?: index (default 0), uvs: per face, per corner [u, v]}", true, set_uvs),
         c("library.set_scene", "Edit 3D Scene", "", None, "{scene: {objs, cam}} replaces the document's 3D scene", true, set_scene),
         c("library.rename", "Rename", "", None, "{symbol | bitmap | sound | folder: id, name} renames a Library item or folder; the name must be free in its folder (case aside) and can't hold “/”", true, rename),
@@ -305,6 +305,9 @@ fn set_material(s: &mut Session, p: &Value) -> Result<Value> {
     }
     obj.color = color.or(obj.color);
     obj.glow = glow.or(obj.glow);
+    if let Some(ink) = p.get("ink").and_then(Value::as_f64) {
+        obj.ink = Some(ink.clamp(0.0, 16.0) as f32);
+    }
     Ok(json!({}))
 }
 

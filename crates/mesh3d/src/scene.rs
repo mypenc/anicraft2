@@ -56,6 +56,9 @@ pub struct Obj {
     /// Emission strength; unset is 1.
     #[serde(default)]
     pub glow: Option<f32>,
+    /// Ink outline width; unset is 1.5, zero draws none.
+    #[serde(default)]
+    pub ink: Option<f32>,
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Serialize,Deserialize)]
@@ -69,6 +72,8 @@ pub struct Face {
     pub pts: Vec<(f32,f32)>,
     pub uv: Vec<[f32;2]>,
     pub tex: Option<Tex>,
+    pub glow: f32,
+    pub ink: f32,
 }
 
 /// A library item: meshD (one object) or threeD (a scene with a camera).
@@ -99,7 +104,9 @@ impl Scene {
         for o in &self.objs {
             let pose = pose_at(&o.keys,f).unwrap_or(o.pose);
             let glow = o.glow.unwrap_or(1.0).clamp(0.0,4.0);
+            // toon emission: the colour is emitted as is, so no light or shadow touches it
             let rgb = o.color.unwrap_or(TOON).map(|c| (f32::from(c)*glow).min(255.0) as u8);
+            let ink = o.ink.unwrap_or(1.5).clamp(0.0,16.0);
             let pts: Vec<_> = o.mesh.verts.iter().map(|&v| {
                 let [x,y,z] = pose.apply(v);
                 let depth = z*cy-x*sy;
@@ -109,7 +116,7 @@ impl Scene {
                 let Some(p) = face.iter().map(|&k| pts.get(k).copied()).collect::<Option<Vec<_>>>() else { continue };
                 if p.is_empty() { continue; }
                 let d = p.iter().map(|q| q.2).sum::<f32>()/p.len() as f32;
-                faces.push((d,Face{rgb, pts: p.iter().map(|q| (q.0,q.1)).collect(), uv: o.mesh.face_uv(i), tex: o.tex}));
+                faces.push((d,Face{rgb, pts: p.iter().map(|q| (q.0,q.1)).collect(), uv: o.mesh.face_uv(i), tex: o.tex, glow, ink}));
             }
         }
         faces.sort_by(|a,b| a.0.total_cmp(&b.0));
@@ -127,6 +134,14 @@ impl Scene {
 #[cfg(test)]
 mod mesh_tests {
     use super::*;
+    #[test]
+    fn emission_has_no_shading() {
+        let obj = Obj{mesh: Mesh::cube(), color: Some([100,50,200]), glow: Some(2.0), ..Default::default()};
+        let s = Scene{objs: vec![obj], ..Default::default()};
+        let faces = s.project(0);
+        assert_eq!(faces.len(),6);
+        assert!(faces.iter().all(|f| f.rgb==[200,100,255]));
+    }
     #[test]
     fn tween_halfway() {
         let mut k = Keys::new();
