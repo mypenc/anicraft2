@@ -7,9 +7,17 @@ pub struct Pose {
     pub pos: V3,
     pub rot: V3,
     pub scale: f32,
+    /// How the motion from this key to the next is eased: (family, direction); unset is linear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ease: Option<[u8;2]>,
+}
+
+/// The named curve of an ease, the same ones 2D tweens use.
+pub fn curve(ease: [u8;2]) -> Option<(craft_ease::EaseFamily,craft_ease::EaseDir)> {
+    Some((*craft_ease::EaseFamily::ALL.get(usize::from(ease[0]))?,*craft_ease::EaseDir::ALL.get(usize::from(ease[1]))?))
 }
 impl Default for Pose {
-    fn default() -> Self { Self{pos: [0.0;3], rot: [0.0;3], scale: 1.0} }
+    fn default() -> Self { Self{pos: [0.0;3], rot: [0.0;3], scale: 1.0, ease: None} }
 }
 impl Pose {
     pub fn apply(&self,p: V3) -> V3 {
@@ -29,15 +37,18 @@ pub const TOON: [u8;3] = [242,158,77];
 
 pub type Keys = std::collections::BTreeMap<u32,Pose>;
 
-// linear tween between the keys around a frame, held outside them
+// eased tween between the keys around a frame, held outside them
 pub fn pose_at(keys: &Keys,f: u32) -> Option<Pose> {
     let prev = keys.range(..=f).next_back();
     let next = keys.range(f..).next();
     match (prev,next) {
         (Some((&a,p)),Some((&b,q))) if a!=b => {
-            let t = (f-a) as f32/(b-a) as f32;
+            let mut t = (f-a) as f32/(b-a) as f32;
+            if let Some((family,dir)) = p.ease.and_then(curve) {
+                t = craft_ease::Easing::preset(family,dir).apply(f64::from(t)) as f32;
+            }
             let mix = |x: V3,y: V3| [0,1,2].map(|i| x[i]+(y[i]-x[i])*t);
-            Some(Pose{pos: mix(p.pos,q.pos), rot: mix(p.rot,q.rot), scale: p.scale+(q.scale-p.scale)*t})
+            Some(Pose{pos: mix(p.pos,q.pos), rot: mix(p.rot,q.rot), scale: p.scale+(q.scale-p.scale)*t, ease: p.ease})
         }
         (Some((_,p)),_) | (_,Some((_,p))) => Some(*p),
         _ => None,
@@ -112,6 +123,14 @@ mod mesh_tests {
         let faces = s.project(0);
         assert_eq!(faces.len(),6);
         assert!(faces.iter().all(|f| f.rgb==[200,100,255]));
+    }
+    #[test]
+    fn eased_keys_start_slowly() {
+        let mut k = Keys::new();
+        k.insert(0,Pose{ease: Some([0,0]), ..Pose::default()});
+        k.insert(10,Pose{pos: [8.0,0.0,0.0], ..Pose::default()});
+        assert_eq!(pose_at(&k,5).map(|p| p.pos[0]),Some(2.0));
+        assert_eq!(pose_at(&k,10).map(|p| p.pos[0]),Some(8.0));
     }
     #[test]
     fn tween_halfway() {

@@ -34,6 +34,7 @@ pub fn specs() -> Vec<CommandSpec> {
         c("library.import_model", "Import glTF or FBX", "", None, "{name, format: glb | gltf | fbx, data: base64, files?: {file name: base64}} → {symbol, name, bitmaps}: a meshD (one part) or threeD item; textures become library bitmaps", true, import_model),
         c("library.add_plane", "Add 2D Plane", "", None, "{graphic: symbol id, target?: 3D item id (default: a new threeD item)} → {symbol, object}: puts a graphic or movie clip in 3D as a flat animated card", true, add_plane),
         c("library.set_pose", "Pose 3D Object", "", None, "{symbol, object?: index (omit for the camera), pose: {pos, rot, scale}, frame, key?: bool}", true, set_pose),
+        c("library.set_ease", "Ease 3D Keyframe", "", None, "{symbol, object?: index (omit for the camera), frame, ease: [family 0-8, direction 0-2] | null (linear)}: eases the motion from the key at or before the frame", true, set_ease),
         c("library.set_uvs", "Edit meshD UVs", "", None, "{symbol, object?: index (default 0), uvs: per face, per corner [u, v]}", true, set_uvs),
         c("library.set_scene", "Edit 3D Scene", "", None, "{scene: {objs, cam}} replaces the document's 3D scene", true, set_scene),
         c("library.rename", "Rename", "", None, "{symbol | bitmap | sound | folder: id, name} renames a Library item or folder; the name must be free in its folder (case aside) and can't hold “/”", true, rename),
@@ -434,6 +435,23 @@ fn set_pose(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
+    Ok(json!({}))
+}
+
+fn set_ease(s: &mut Session, p: &Value) -> Result<Value> {
+    let symbol = p.get("symbol").and_then(Value::as_u64).ok_or_else(|| EngineError::Param("symbol is required".into()))?;
+    let frame = p.get("frame").and_then(Value::as_u64).unwrap_or(0).min(9_999) as u32;
+    let ease = serde_json::from_value::<Option<[u8; 2]>>(p.get("ease").cloned().unwrap_or(Value::Null)).ok();
+    let Some(ease) = ease.filter(|e| e.is_none_or(|e| anicraft_mesh3d::scene::curve(e).is_some())) else {
+        return Err(EngineError::Param("ease is [family 0-8, direction 0-2] or null".into()));
+    };
+    let item = Arc::make_mut(&mut s.doc.library_tree).items3d.get_mut(&symbol).ok_or_else(|| EngineError::Param("no such 3D item".into()))?;
+    let keys = match p.get("object").and_then(Value::as_u64) {
+        Some(i) => &mut item.scene.objs.get_mut(i as usize).ok_or_else(|| EngineError::Param("no such 3D object".into()))?.keys,
+        None => &mut item.scene.cam,
+    };
+    let Some((_, key)) = keys.range_mut(..=frame).next_back() else { return Err(EngineError::State("there is no keyframe to ease from".into())) };
+    key.ease = ease;
     Ok(json!({}))
 }
 

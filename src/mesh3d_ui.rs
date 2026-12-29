@@ -65,7 +65,7 @@ pub fn demo(app: &mut crate::app::App,which: &str) {
         app.run("draw.ellipse",json!({"x": -90, "y": -130, "w": 180, "h": 180, "fill": "#f2c14e", "stroke": "#1b2a4a", "stroke_width": 6, "object": false}));
         app.run("draw.rect",json!({"x": -60, "y": 50, "w": 120, "h": 110, "fill": "#e8553b", "stroke": "#1b2a4a", "stroke_width": 6, "object": false}));
         app.run("symbol.exit",json!({}));
-        let floor = Obj{name: "floor".into(), mesh: Mesh::quad(9.0,7.0), pose: anicraft_mesh3d::scene::Pose{pos: [0.0,-2.1,0.0], rot: [-90.0,0.0,0.0], scale: 1.0}, color: Some([120,110,170]), ..Default::default()};
+        let floor = Obj{name: "floor".into(), mesh: Mesh::quad(9.0,7.0), pose: anicraft_mesh3d::scene::Pose{pos: [0.0,-2.1,0.0], rot: [-90.0,0.0,0.0], ..Default::default()}, color: Some([120,110,170]), ..Default::default()};
         let block = |x: f32,z: f32,color| Obj{name: "box".into(), mesh: cube.clone(), pose: anicraft_mesh3d::scene::Pose{pos: [x,-1.1,z], ..Default::default()}, color: Some(color), ..Default::default()};
         let mut scene = Scene{objs: vec![floor,block(-2.2,0.5,[242,158,77]),block(2.0,-1.5,[90,190,230])], ..Default::default()};
         scene.cam.insert(0,anicraft_mesh3d::scene::Pose{rot: [18.0,28.0,0.0], ..Default::default()});
@@ -175,6 +175,21 @@ fn obj_texture(model: &std::path::Path,obj: &str) -> Option<Vec<u8>> {
     beside(model,map.split_whitespace().last()?)
 }
 
+fn ease_row(app: &mut crate::app::App,ui: &mut egui::Ui,symbol: u64,object: Option<usize>,ease: Option<[u8;2]>) {
+    use anicraft_mesh3d::scene::curve;
+    let label = |e: Option<[u8;2]>| e.and_then(curve).map_or("Linear".to_string(),|(f,d)| format!("{f:?} {d:?}"));
+    ui.push_id(("ease",object),|ui| {
+        egui::ComboBox::from_id_salt("curve").selected_text(format!("Ease: {}",label(ease))).show_ui(ui,|ui| {
+            let all = std::iter::once(None).chain((0..9).flat_map(|f| (0..3).map(move |d| Some([f,d]))));
+            for choice in all {
+                if ui.selectable_label(choice==ease,label(choice)).clicked() {
+                    app.run("library.set_ease",serde_json::json!({"symbol": symbol, "object": object, "frame": app.s.frame, "ease": choice}));
+                }
+            }
+        });
+    });
+}
+
 // position, turn and size of an object or the camera, with a key button
 fn pose_rows(app: &mut crate::app::App,ui: &mut egui::Ui,symbol: u64,object: Option<usize>,name: &str,mut pose: anicraft_mesh3d::scene::Pose) {
     ui.push_id(("pose",object),|ui| {
@@ -215,9 +230,16 @@ pub fn material_rows(app: &mut crate::app::App,ui: &mut egui::Ui,symbol: u64) {
     choices.extend(app.s.doc.library.iter().filter(|s| !app.s.doc.library_tree.items3d.contains_key(&s.id.0)).map(|s| (Some(Tex::Graphic(s.id.0)),format!("Graphic: {}",s.name))));
     let poses: Vec<_> = item.scene.objs.iter().map(|o| anicraft_mesh3d::scene::pose_at(&o.keys,app.s.frame).unwrap_or(o.pose)).collect();
     let camera = anicraft_mesh3d::scene::pose_at(&item.scene.cam,app.s.frame).unwrap_or(anicraft_mesh3d::scene::Pose{rot: [25.0,30.0,0.0], ..Default::default()});
+    // the key each row's ease belongs to: the one at or before this frame
+    let at = app.s.frame;
+    let segment = |k: &anicraft_mesh3d::scene::Keys| k.range(..=at).next_back().map(|(_,p)| p.ease);
+    let camera_ease = segment(&item.scene.cam);
+    let eases: Vec<_> = item.scene.objs.iter().map(|o| segment(&o.keys)).collect();
     pose_rows(app,ui,symbol,None,"Camera",camera);
+    if let Some(ease) = camera_ease { ease_row(app,ui,symbol,None,ease); }
     for (i,pose) in poses.into_iter().enumerate() {
         pose_rows(app,ui,symbol,Some(i),objs.get(i).map_or("",|o| o.0.as_str()),pose);
+        if let Some(Some(ease)) = eases.get(i) { ease_row(app,ui,symbol,Some(i),*ease); }
     }
     let art: Vec<(u64,String)> = app.s.doc.library.iter().filter(|s| s.id.0!=symbol && !app.s.doc.library_tree.items3d.contains_key(&s.id.0)).map(|s| (s.id.0,s.name.clone())).collect();
     egui::ComboBox::from_id_salt("add_plane").selected_text("+ 2D plane").show_ui(ui,|ui| {
