@@ -56,6 +56,27 @@ pub struct Scene {
 }
 impl Scene {
     pub fn is_empty(&self) -> bool { self.objs.is_empty() && self.cam.is_empty() }
+    // faces in screen units (y down), far to near
+    pub fn project(&self,f: u32) -> Vec<Vec<(f32,f32)>> {
+        let cam = pose_at(&self.cam,f).unwrap_or(Pose{rot: [25.0,30.0,0.0], ..Pose::default()});
+        let (sp,cp) = cam.rot[0].to_radians().sin_cos();
+        let (sy,cy) = cam.rot[1].to_radians().sin_cos();
+        let mut faces = Vec::new();
+        for o in &self.objs {
+            let pose = pose_at(&o.keys,f).unwrap_or(o.pose);
+            let pts: Vec<_> = o.mesh.verts.iter().map(|&v| {
+                let [x,y,z] = pose.apply(v);
+                let depth = z*cy-x*sy;
+                (x*cy+z*sy,-(y*cp-depth*sp),y*sp+depth*cp)
+            }).collect();
+            for face in &o.mesh.faces {
+                let d = face.iter().map(|&k| pts[k].2).sum::<f32>()/face.len() as f32;
+                faces.push((d,face.iter().map(|&k| (pts[k].0,pts[k].1)).collect::<Vec<_>>()));
+            }
+        }
+        faces.sort_by(|a,b| a.0.total_cmp(&b.0));
+        faces.into_iter().map(|p| p.1).collect()
+    }
     pub fn checked(mut self) -> Option<Self> {
         if self.objs.len()>64 { return None; }
         for o in &mut self.objs {

@@ -238,7 +238,27 @@ impl DisplayList {
 /// through its camera (ADR 0027). This is what every export draws.
 pub fn evaluate(doc: &Document, frame: u32) -> DisplayList {
     let (scene, local) = doc.locate(frame);
-    evaluate_scene_camera(doc, scene, local)
+    let mut out = evaluate_scene_camera(doc, scene, local);
+    add_scene3d(doc, local, &mut out);
+    out
+}
+
+// the document's 3D scene, flat shaded with edges, centred on the stage above the 2D art
+fn add_scene3d(doc: &Document, frame: u32, out: &mut DisplayList) {
+    let (w, h) = (doc.stage.width as f32, doc.stage.height as f32);
+    let zoom = h / 8.0;
+    for face in doc.library_tree.scene.project(frame) {
+        let mut path = Path::new();
+        for (i, (x, y)) in face.into_iter().enumerate() {
+            let p = Vec2::new(w / 2.0 + x * zoom, h / 2.0 + y * zoom);
+            if i == 0 { path.move_to(p); } else { path.line_to(p); }
+        }
+        path.close();
+        let path = Arc::new(path);
+        for outline in [None, Some(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 })] {
+            out.items.push(DisplayItem { path: path.clone(), transform: Affine::IDENTITY, fill: Some(Paint::Solid(Rgba { r: 0.95, g: 0.62, b: 0.3, a: 1.0 })), stroke: None, fill_rule: FillRule::NonZero, color: Default::default(), layer: LayerId(0), element: ElementId(0), outline, clip: None, masks: None, guide: false, group: None, image: None, smooth: true, warp: None, joins: false });
+        }
+    }
 }
 
 /// Evaluates scene `scene`'s timeline at its own `frame` in stage space, the camera not
@@ -247,6 +267,7 @@ pub fn evaluate_scene(doc: &Document, scene: usize, frame: u32) -> DisplayList {
     let mut out = DisplayList::default();
     let work = Work::new(MAX_EVAL_ELEMENTS);
     eval_timeline(doc, doc.timeline(scene), frame, &Ctx::top(Affine::IDENTITY, &work), &mut out, None);
+    add_scene3d(doc, frame, &mut out);
     out.left_out = work.ran_out();
     out
 }
