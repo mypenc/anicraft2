@@ -1161,6 +1161,13 @@ fn element_bounds(doc: &Document, el: &Element, xf: &Affine, depth: usize, work:
         ElementKind::Symbol { symbol, .. } => {
             let Some(sym) = work.symbol(doc, *symbol) else { return Rect::EMPTY };
             let mut r = Rect::EMPTY;
+            if let Some(item) = doc.library_tree.items3d.get(&symbol.0) {
+                for (x, y) in item.scene.project(0).into_iter().flat_map(|f| f.pts) {
+                    let p = xf.apply(Vec2::new(x * eval::UNIT_3D, y * eval::UNIT_3D));
+                    r = r.union(&Rect { min: p, max: p });
+                }
+                return r;
+            }
             for layer in &sym.timeline.layers {
                 if !work.spend(1) {
                     return r;

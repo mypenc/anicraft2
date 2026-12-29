@@ -115,6 +115,14 @@ pub fn show(app: &mut crate::app::App,ctx: &Context) {
             if ui.button("Save to document").clicked() {
                 app.run("library.save_mesh",serde_json::json!({"name": v.name, "mesh": v.mesh}));
             }
+            if ui.button("Save as meshD").clicked() {
+                let obj = anicraft_mesh3d::scene::Obj{name: v.name.clone(), mesh: v.mesh.clone(), ..Default::default()};
+                let scene = anicraft_mesh3d::scene::Scene{objs: vec![obj], ..Default::default()};
+                app.run("library.save_3d",serde_json::json!({"name": v.name, "flat": true, "scene": scene}));
+            }
+            if ui.button("Save scene as threeD").clicked() {
+                app.run("library.save_3d",serde_json::json!({"name": v.name, "flat": false, "scene": app.s.doc.library_tree.scene}));
+            }
             for (name,m) in &app.s.doc.library_tree.meshes {
                 if ui.button(name).clicked() && let Some(m) = m.clone().checked() {
                     v.mesh = m;

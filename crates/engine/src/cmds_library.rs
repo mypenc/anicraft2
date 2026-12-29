@@ -28,6 +28,7 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         c("library.new_folder", "New Folder", "", None, "{name? (default: the next free “Folder n”), parent?: folder id} → {folder, name}; names are unique within a folder (case aside) and can't hold “/”", true, new_folder),
         c("library.save_mesh", "Save 3D Mesh", "", None, "{name, mesh: {verts, faces}} saves a 3D mesh in the document, replacing one of the same name", true, save_mesh),
+        c("library.save_3d", "Save 3D Item", "", None, "{name, flat: true for meshD | false for threeD, scene: {objs, cam}} → {symbol, name}: saves a 3D library item, replacing the 3D item of that name", true, save_3d),
         c("library.set_scene", "Edit 3D Scene", "", None, "{scene: {objs, cam}} replaces the document's 3D scene", true, set_scene),
         c("library.rename", "Rename", "", None, "{symbol | bitmap | sound | folder: id, name} renames a Library item or folder; the name must be free in its folder (case aside) and can't hold “/”", true, rename),
         c("library.move", "Move to Folder", "", None, "{items: [{symbol | bitmap | sound | folder: id}, ..], to: folder id | null (the top level)} moves items and folders (with what they hold) into a folder; a folder can't go inside itself, and a name the folder already has stops the move", true, move_to),
@@ -229,6 +230,35 @@ fn set_scene(s: &mut Session, p: &Value) -> Result<Value> {
     let Some(scene) = scene else { return Err(EngineError::Param("scene is missing or invalid".into())) };
     Arc::make_mut(&mut s.doc.library_tree).scene = scene;
     Ok(json!({}))
+}
+
+fn save_3d(s: &mut Session, p: &Value) -> Result<Value> {
+    let wanted = str_req(p, "name")?.to_string();
+    let flat = opt_bool(p, "flat")?.unwrap_or(false);
+    let scene = p.get("scene").and_then(|v| serde_json::from_value::<anicraft_mesh3d::scene::Scene>(v.clone()).ok()).and_then(|v| v.checked());
+    let Some(scene) = scene else { return Err(EngineError::Param("scene is missing or invalid".into())) };
+    let old = s.doc.library.iter().find(|y| y.name == wanted && s.doc.library_tree.items3d.contains_key(&y.id.0)).map(|y| y.id);
+    let (id, name) = match old {
+        Some(id) => (id, wanted),
+        None => {
+            let name = s.doc.check_name(None, &wanted, None).map_err(|e| EngineError::Param(e.to_string()))?;
+            let id = SymbolId(s.doc.alloc_id());
+            let layer = Layer::new(LayerId(s.doc.alloc_id()), "Layer 1");
+            s.doc.library.push(Arc::new(Symbol { id, name: name.clone(), kind: SymbolKind::Graphic, linkage: None, scale_grid_kept: None, scale_grid: None, timeline: Timeline { layers: vec![Arc::new(layer)] } }));
+            (id, name)
+        }
+    };
+    // the symbol's timeline spans the 3D keys, so graphic looping plays them
+    let frames = scene.length();
+    if let Some(sym) = s.doc.library.iter_mut().find(|y| y.id == id) {
+        for layer in &mut Arc::make_mut(sym).timeline.layers {
+            if let Some(k) = Arc::make_mut(layer).keyframes.first_mut() {
+                Arc::make_mut(k).duration = frames;
+            }
+        }
+    }
+    Arc::make_mut(&mut s.doc.library_tree).items3d.insert(id.0, anicraft_mesh3d::scene::Item { flat, scene });
+    Ok(json!({"symbol": id.0, "name": name}))
 }
 
 fn save_mesh(s: &mut Session, p: &Value) -> Result<Value> {

@@ -51,6 +51,31 @@ pub struct Obj {
     pub keys: Keys,
     #[serde(default)]
     pub color: Option<[u8;3]>,
+    #[serde(default)]
+    pub tex: Option<Tex>,
+    /// Emission strength; unset is 1.
+    #[serde(default)]
+    pub glow: Option<f32>,
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Serialize,Deserialize)]
+pub enum Tex {
+    Bitmap(u64),
+    Graphic(u64),
+}
+
+pub struct Face {
+    pub rgb: [u8;3],
+    pub pts: Vec<(f32,f32)>,
+    pub uv: Vec<[f32;2]>,
+    pub tex: Option<Tex>,
+}
+
+/// A library item: meshD (one object) or threeD (a scene with a camera).
+#[derive(Clone,Debug,Default,PartialEq,Serialize,Deserialize)]
+pub struct Item {
+    pub flat: bool,
+    pub scene: Scene,
 }
 
 #[derive(Clone,Debug,Default,PartialEq,Serialize,Deserialize)]
@@ -60,26 +85,35 @@ pub struct Scene {
 }
 impl Scene {
     pub fn is_empty(&self) -> bool { self.objs.is_empty() && self.cam.is_empty() }
+    /// The number of frames the keyframes span.
+    pub fn length(&self) -> u32 {
+        let last = self.objs.iter().map(|o| &o.keys).chain([&self.cam]).filter_map(|k| k.keys().next_back()).max();
+        last.map_or(1,|&f| f.min(9_999)+1)
+    }
     // faces in screen units (y down), far to near
-    pub fn project(&self,f: u32) -> Vec<([u8;3],Vec<(f32,f32)>)> {
+    pub fn project(&self,f: u32) -> Vec<Face> {
         let cam = pose_at(&self.cam,f).unwrap_or(Pose{rot: [25.0,30.0,0.0], ..Pose::default()});
         let (sp,cp) = cam.rot[0].to_radians().sin_cos();
         let (sy,cy) = cam.rot[1].to_radians().sin_cos();
         let mut faces = Vec::new();
         for o in &self.objs {
             let pose = pose_at(&o.keys,f).unwrap_or(o.pose);
+            let glow = o.glow.unwrap_or(1.0).clamp(0.0,4.0);
+            let rgb = o.color.unwrap_or(TOON).map(|c| (f32::from(c)*glow).min(255.0) as u8);
             let pts: Vec<_> = o.mesh.verts.iter().map(|&v| {
                 let [x,y,z] = pose.apply(v);
                 let depth = z*cy-x*sy;
                 (x*cy+z*sy,-(y*cp-depth*sp),y*sp+depth*cp)
             }).collect();
-            for face in &o.mesh.faces {
-                let d = face.iter().map(|&k| pts[k].2).sum::<f32>()/face.len() as f32;
-                faces.push((d,o.color.unwrap_or(TOON),face.iter().map(|&k| (pts[k].0,pts[k].1)).collect::<Vec<_>>()));
+            for (i,face) in o.mesh.faces.iter().enumerate() {
+                let Some(p) = face.iter().map(|&k| pts.get(k).copied()).collect::<Option<Vec<_>>>() else { continue };
+                if p.is_empty() { continue; }
+                let d = p.iter().map(|q| q.2).sum::<f32>()/p.len() as f32;
+                faces.push((d,Face{rgb, pts: p.iter().map(|q| (q.0,q.1)).collect(), uv: o.mesh.face_uv(i), tex: o.tex}));
             }
         }
         faces.sort_by(|a,b| a.0.total_cmp(&b.0));
-        faces.into_iter().map(|p| (p.1,p.2)).collect()
+        faces.into_iter().map(|p| p.1).collect()
     }
     pub fn checked(mut self) -> Option<Self> {
         if self.objs.len()>64 { return None; }

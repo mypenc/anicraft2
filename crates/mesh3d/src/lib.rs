@@ -6,6 +6,9 @@ pub type V3 = [f32;3];
 pub struct Mesh {
     pub verts: Vec<V3>,
     pub faces: Vec<Vec<usize>>,
+    /// Per face, per corner texture coordinates; missing ones are projected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uvs: Vec<Vec<[f32;2]>>,
     #[serde(skip)]
     pub sel: Vec<bool>,
 }
@@ -14,7 +17,7 @@ impl Mesh {
     pub fn cube() -> Self {
         let verts = (0..8).map(|i| [0,1,2].map(|a| if i>>a&1==1 {1.0} else {-1.0})).collect();
         let faces = [[0,4,6,2],[1,3,7,5],[0,1,5,4],[2,6,7,3],[0,2,3,1],[4,5,7,6]];
-        Self{verts, faces: faces.iter().map(|f| f.to_vec()).collect(), sel: vec![false;8]}
+        Self{verts, faces: faces.iter().map(|f| f.to_vec()).collect(), sel: vec![false;8], uvs: Vec::new()}
     }
     // rejects untrusted data that would break editing, and rebuilds the selection
     pub fn checked(mut self) -> Option<Self> {
@@ -22,12 +25,13 @@ impl Mesh {
         if n>20_000 || self.faces.len()>20_000 { return None; }
         if self.faces.iter().any(|f| f.len()<3 || f.len()>64 || f.iter().any(|&i| i>=n)) { return None; }
         if self.verts.iter().flatten().any(|c| !c.is_finite()) { return None; }
+        if self.uvs.len()>self.faces.len() || self.uvs.iter().any(|u| u.len()>64) || self.uvs.iter().flatten().flatten().any(|c| !c.is_finite()) { return None; }
         self.sel = vec![false;n];
         Some(self)
     }
     fn new(verts: Vec<V3>,faces: Vec<Vec<usize>>) -> Self {
         let sel = vec![false;verts.len()];
-        Self{verts,faces,sel}
+        Self{verts,faces,sel,uvs: Vec::new()}
     }
     // rings of (radius,height) joined into quads around Y
     fn lathe(rings: &[(f32,f32)]) -> Self {
@@ -61,6 +65,23 @@ impl Mesh {
             }
         }
         Self::new(verts,faces).checked()
+    }
+    // stored coordinates when they fit the face, else a flat projection along its main axis
+    pub fn face_uv(&self,i: usize) -> Vec<[f32;2]> {
+        let Some(f) = self.faces.get(i) else { return Vec::new() };
+        if let Some(u) = self.uvs.get(i).filter(|u| u.len()==f.len()) { return u.clone(); }
+        let p: Vec<V3> = f.iter().map(|&k| self.verts.get(k).copied().unwrap_or_default()).collect();
+        let mut n = [0.0f32;3];
+        for k in 0..p.len() {
+            let (a,b) = (p[k],p[(k+1)%p.len()]);
+            for x in 0..3 {
+                let (y,z) = ((x+1)%3,(x+2)%3);
+                n[x] += (a[y]-b[y])*(a[z]+b[z]);
+            }
+        }
+        let axis = (0..3).max_by(|&a,&b| n[a].abs().total_cmp(&n[b].abs())).unwrap_or(2);
+        let (u,v) = match axis { 0 => (2,1), 1 => (0,2), _ => (0,1) };
+        p.iter().map(|q| [(q[u]+1.0)/2.0,(1.0-q[v])/2.0]).collect()
     }
     fn full(&self,f: &[usize]) -> bool { f.iter().all(|&i| self.sel[i]) }
     // pulls the fully selected faces out by dist along their average normal
@@ -102,7 +123,12 @@ impl Mesh {
     // removes fully selected faces and any vert left unused
     pub fn delete(&mut self) {
         let sel = self.sel.clone();
-        self.faces.retain(|f| !f.iter().all(|&i| sel[i]));
+        let keep: Vec<bool> = self.faces.iter().map(|f| !f.iter().all(|&i| sel[i])).collect();
+        let mut uvs = std::mem::take(&mut self.uvs);
+        uvs.resize(keep.len(),Vec::new());
+        let uvs = uvs.into_iter().zip(&keep).filter(|p| *p.1).map(|p| p.0).collect();
+        let mut at = keep.iter();
+        self.faces.retain(|_| at.next()==Some(&true));
         let mut map = vec![None;self.verts.len()];
         let mut verts = Vec::new();
         for f in &mut self.faces {
@@ -114,6 +140,7 @@ impl Mesh {
             }
         }
         *self = Self::new(verts,std::mem::take(&mut self.faces));
+        self.uvs = uvs;
     }
     pub fn rotate(&mut self,axis: V3,angle: f32) {
         let n = self.sel.iter().filter(|s| **s).count();

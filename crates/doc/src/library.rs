@@ -64,11 +64,14 @@ pub struct LibraryTree {
     pub scene: anicraft_mesh3d::scene::Scene,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meshes: BTreeMap<String, anicraft_mesh3d::Mesh>,
+    /// The symbols that are meshD or threeD items, by symbol id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub items3d: BTreeMap<u64, anicraft_mesh3d::scene::Item>,
 }
 
 impl LibraryTree {
     pub fn is_empty(&self) -> bool {
-        self.folders.is_empty() && self.placed.is_empty() && self.meshes.is_empty() && self.scene.is_empty()
+        self.folders.is_empty() && self.placed.is_empty() && self.meshes.is_empty() && self.items3d.is_empty() && self.scene.is_empty()
     }
 }
 
@@ -422,6 +425,9 @@ impl Document {
         let timeline = fresh_ids(&src.timeline, &mut || self.alloc_id());
         let copy = Symbol { id: new_id, name, kind: src.kind, linkage: None, scale_grid_kept: src.scale_grid_kept, scale_grid: src.scale_grid, timeline };
         self.library.insert(at + 1, Arc::new(copy));
+        if let Some(item) = self.library_tree.items3d.get(&id.0).cloned() {
+            Arc::make_mut(&mut self.library_tree).items3d.insert(new_id.0, item);
+        }
         if let Some(f) = self.library_tree.placed.get(&LibraryItem::Symbol(id)).copied() {
             Arc::make_mut(&mut self.library_tree).placed.insert(LibraryItem::Symbol(new_id), f);
         }

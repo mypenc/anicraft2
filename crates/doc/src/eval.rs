@@ -245,21 +245,40 @@ pub fn evaluate(doc: &Document, frame: u32) -> DisplayList {
 
 // the document's 3D scene, flat shaded with edges, centred on the stage above the 2D art
 fn add_scene3d(doc: &Document, frame: u32, out: &mut DisplayList) {
-    let (w, h) = (doc.stage.width as f32, doc.stage.height as f32);
-    let zoom = h / 8.0;
-    for (rgb, face) in doc.library_tree.scene.project(frame) {
-        let [r, g, b] = rgb.map(|c| f32::from(c) / 255.0);
-        let mut path = Path::new();
-        for (i, (x, y)) in face.into_iter().enumerate() {
-            let p = Vec2::new(w / 2.0 + x * zoom, h / 2.0 + y * zoom);
-            if i == 0 { path.move_to(p); } else { path.line_to(p); }
+    let centre = Affine::translate(doc.stage.width as f32 / 2.0, doc.stage.height as f32 / 2.0);
+    let work = Work::new(MAX_EVAL_ELEMENTS);
+    draw_3d(doc, &doc.library_tree.scene, frame, &Ctx::top(centre, &work), out);
+}
+
+/// Stage units per 3D unit.
+pub(crate) const UNIT_3D: f32 = 80.0;
+
+// flat emission shading with ink edges, no shadows
+fn draw_3d(doc: &Document, scene: &anicraft_mesh3d::scene::Scene, frame: u32, cx: &Ctx<'_>, out: &mut DisplayList) {
+    let (layer, element) = cx.root.unwrap_or((LayerId(0), ElementId(0)));
+    for face in scene.project(frame) {
+        if !cx.work.spend(1) {
+            return;
         }
-        path.close();
-        let path = Arc::new(path);
-        for outline in [None, Some(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 })] {
-            out.items.push(DisplayItem { path: path.clone(), transform: Affine::IDENTITY, fill: Some(Paint::Solid(Rgba { r, g, b, a: 1.0 })), stroke: None, fill_rule: FillRule::NonZero, color: Default::default(), layer: LayerId(0), element: ElementId(0), outline, clip: None, masks: None, guide: false, group: None, image: None, smooth: true, warp: None, joins: false });
+        let [r, g, b] = face.rgb.map(|c| f32::from(c) / 255.0);
+        let pts: Vec<Vec2> = face.pts.iter().map(|&(x, y)| Vec2::new(x * UNIT_3D, y * UNIT_3D)).collect();
+        let path = Arc::new(polygon(&pts));
+        let item = DisplayItem { path, transform: cx.xf, fill: Some(Paint::Solid(Rgba { r, g, b, a: 1.0 })), stroke: None, fill_rule: FillRule::NonZero, color: cx.color, layer, element, outline: cx.outline, clip: cx.clip, masks: cx.masks, guide: cx.guide, group: cx.group, image: None, smooth: true, warp: None, joins: false };
+        let ink = DisplayItem { fill: None, stroke: Some(Stroke::new(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, 1.5)), ..item.clone() };
+        out.items.push(item);
+        if cx.masks.is_none() {
+            out.items.push(ink);
         }
     }
+}
+
+fn polygon(pts: &[Vec2]) -> Path {
+    let mut path = Path::new();
+    for (i, p) in pts.iter().enumerate() {
+        if i == 0 { path.move_to(*p); } else { path.line_to(*p); }
+    }
+    path.close();
+    path
 }
 
 /// Evaluates scene `scene`'s timeline at its own `frame` in stage space, the camera not
@@ -1287,7 +1306,10 @@ fn eval_element(doc: &Document, cx: &Ctx<'_>, lc: &LayerCtx<'_>, el: &Element, o
             // A symbol with 9-slice guides, scaled: its shapes are sliced (ADR 0055).
             let slice = crate::nine_slice::slicing(doc, sym, &el.transform).map(|s| Slicing { post: layer_xf.mul(&s.post), ..s });
             let inner = Ctx { work: cx.work, xf, color, depth: cx.depth + 1, root: Some((root_layer, root_el)), outline: layer_outline, stage: cx.stage, clip, masks, guide, group, camera: None, slice };
-            eval_timeline(doc, &sym.timeline, local, &inner, out, child.as_ref());
+            match doc.library_tree.items3d.get(&symbol.0) {
+                Some(item) => draw_3d(doc, &item.scene, local, &inner, out),
+                None => eval_timeline(doc, &sym.timeline, local, &inner, out, child.as_ref()),
+            }
         }
     }
 }
