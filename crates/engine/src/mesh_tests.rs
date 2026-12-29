@@ -52,3 +52,48 @@ fn glb_and_obj_round_trip() {
     assert!(item.flat && !item.scene.objs[0].mesh.faces.is_empty());
     assert!(s.execute("library.import_model", &json!({"name": "x", "format": "fbx", "data": "AAAA"})).is_err());
 }
+
+fn pixel(s: &Session, frame: u32, x: u32, y: u32) -> [u8; 3] {
+    let px = anicraft_doc::decode_png(&crate::render_png(&s.doc, frame, 1.0).unwrap()).unwrap();
+    let i = ((y * px.width + x) * 4) as usize;
+    [px.rgba[i], px.rgba[i + 1], px.rgba[i + 2]]
+}
+
+#[test]
+fn crossing_objects_render_in_the_right_order() {
+    use anicraft_mesh3d::scene::{Obj, Pose, Scene};
+    let mut s = Session::default();
+    let card = |rot: f32, color: [u8; 3]| Obj { mesh: anicraft_mesh3d::Mesh::quad(3.0, 3.0), pose: Pose { rot: [0.0, rot, 0.0], ..Default::default() }, color: Some(color), ink: Some(0.0), ..Default::default() };
+    let mut scene = Scene { objs: vec![card(45.0, [255, 0, 0]), card(-45.0, [0, 0, 255])], ..Default::default() };
+    scene.cam.insert(0, Pose::default());
+    let made = s.execute("library.save_3d", &json!({"name": "X", "scene": scene})).unwrap();
+    s.execute("library.place", &json!({"symbol": made["symbol"], "x": 200, "y": 200})).unwrap();
+    let (left, right) = (pixel(&s, 0, 160, 200), pixel(&s, 0, 240, 200));
+    assert_ne!(left, right, "each card is in front on its own side");
+    for p in [left, right] {
+        assert!(p == [255, 0, 0] || p == [0, 0, 255], "{p:?}");
+    }
+}
+
+#[test]
+fn animated_artwork_plays_on_a_plane() {
+    let mut s = Session::default();
+    let art = s.execute("library.new_symbol", &json!({"name": "Card"})).unwrap();
+    s.execute("draw.rect", &json!({"x": -60, "y": -60, "w": 120, "h": 120, "fill": "#00ff00", "object": false})).unwrap();
+    s.execute("symbol.exit", &json!({})).ok();
+    let id = art["symbol"].as_u64().unwrap();
+    // a second, empty keyframe: the artwork blinks
+    let sym = s.doc.library.iter_mut().find(|y| y.id.0 == id).unwrap();
+    let layer = std::sync::Arc::make_mut(&mut std::sync::Arc::make_mut(sym).timeline.layers[0]);
+    layer.keyframes.push(std::sync::Arc::new(anicraft_doc::Keyframe::new(1, 1)));
+    let made = s.execute("library.add_plane", &json!({"graphic": id})).unwrap();
+    let mut doc_session = Session::default();
+    doc_session.doc = s.doc.clone();
+    let root = std::sync::Arc::make_mut(&mut std::sync::Arc::make_mut(&mut doc_session.doc.scenes[0]).timeline.layers[0]);
+    std::sync::Arc::make_mut(&mut root.keyframes[0]).duration = 10;
+    let element = anicraft_doc::Element { id: anicraft_doc::ElementId(9_000), name: String::new(), transform: anicraft_geom::Affine::translate(200.0, 200.0), color: Default::default(), kind: anicraft_doc::ElementKind::Symbol { symbol: anicraft_doc::SymbolId(made["symbol"].as_u64().unwrap()), loop_mode: Default::default(), first_frame: 0, blend: Default::default(), filters: Vec::new(), events: Vec::new(), pivot: None } };
+    std::sync::Arc::make_mut(&mut root.keyframes[0]).elements = vec![std::sync::Arc::new(element)];
+    assert_eq!(pixel(&doc_session, 0, 200, 200), [0, 255, 0]);
+    assert_eq!(pixel(&doc_session, 1, 200, 200), [255, 255, 255]);
+    assert_eq!(pixel(&doc_session, 2, 200, 200), [0, 255, 0]);
+}

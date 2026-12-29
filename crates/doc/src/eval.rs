@@ -239,47 +239,77 @@ impl DisplayList {
 pub fn evaluate(doc: &Document, frame: u32) -> DisplayList {
     let (scene, local) = doc.locate(frame);
     let mut out = evaluate_scene_camera(doc, scene, local);
-    add_scene3d(doc, local, &mut out);
     out
-}
-
-// the document's 3D scene, flat shaded with edges, centred on the stage above the 2D art
-fn add_scene3d(doc: &Document, frame: u32, out: &mut DisplayList) {
-    let centre = Affine::translate(doc.stage.width as f32 / 2.0, doc.stage.height as f32 / 2.0);
-    let work = Work::new(MAX_EVAL_ELEMENTS);
-    draw_3d(doc, &doc.library_tree.scene, frame, &Ctx::top(centre, &work), out);
 }
 
 /// Stage units per 3D unit.
 pub(crate) const UNIT_3D: f32 = 80.0;
 
-// flat emission shading with ink edges, no shadows
-fn draw_3d(doc: &Document, scene: &anicraft_mesh3d::scene::Scene, frame: u32, cx: &Ctx<'_>, out: &mut DisplayList) {
+/// How many frames a 3D item runs: its keys, or its longest animated artwork.
+fn length_3d(doc: &Document, item: &anicraft_mesh3d::scene::Item) -> u32 {
+    let art = item.scene.objs.iter().filter_map(|o| match o.tex {
+        Some(anicraft_mesh3d::scene::Tex::Graphic(id)) => doc.symbol(SymbolId(id)).map(|s| s.timeline.frame_count()),
+        _ => None,
+    });
+    art.fold(item.scene.length(), u32::max)
+}
+
+// flat emission shading with ink edges, no shadows; `art` is the frame animated artwork is at
+fn draw_3d(doc: &Document, scene: &anicraft_mesh3d::scene::Scene, frame: u32, art: u32, cx: &Ctx<'_>, out: &mut DisplayList) {
     let (layer, element) = cx.root.unwrap_or((LayerId(0), ElementId(0)));
+    let at = |p: &(f32, f32)| Vec2::new(p.0 * UNIT_3D, p.1 * UNIT_3D);
     for face in scene.project(frame) {
         if !cx.work.spend(1) {
             return;
         }
         let [r, g, b] = face.rgb.map(|c| f32::from(c) / 255.0);
-        let pts: Vec<Vec2> = face.pts.iter().map(|&(x, y)| Vec2::new(x * UNIT_3D, y * UNIT_3D)).collect();
-        let path = Arc::new(polygon(&pts));
-        let tex = face.tex;
-        let (glow, width) = (face.glow, face.ink);
+        let pts: Vec<Vec2> = face.pts.iter().map(at).collect();
+        let path = Arc::new(polygon(&grown(&pts)));
         let item = DisplayItem { path, transform: cx.xf, fill: Some(Paint::Solid(Rgba { r, g, b, a: 1.0 })), stroke: None, fill_rule: FillRule::NonZero, color: cx.color, layer, element, outline: cx.outline, clip: cx.clip, masks: cx.masks, guide: cx.guide, group: cx.group, image: None, smooth: true, warp: None, joins: false };
-        let ink = DisplayItem { fill: None, stroke: Some(Stroke::new(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, width)), ..item.clone() };
-        out.items.push(item.clone());
-        if cx.masks.is_none() {
-            if let Some(tex) = tex {
-                // emission lights the texture too
-                let lit = Ctx { color: cx.color.concat(&ColorTransform { mul: [glow, glow, glow, 1.0], add: [0.0; 4] }), ..*cx };
-                let base = DisplayItem { color: lit.color, ..item.clone() };
-                draw_texture(doc, tex, &pts, &face.uv, frame, &lit, &base, out);
-            }
-            if width > 0.0 {
-                out.items.push(ink);
+        if !face.plane {
+            out.items.push(item.clone());
+        }
+        if cx.masks.is_some() {
+            continue;
+        }
+        if let Some(tex) = face.tex {
+            // emission lights the texture too
+            let lit = Ctx { color: cx.color.concat(&ColorTransform { mul: [face.glow, face.glow, face.glow, 1.0], add: [0.0; 4] }), ..*cx };
+            let base = DisplayItem { color: lit.color, ..item.clone() };
+            for tri in &face.tris {
+                draw_texture(doc, tex, [at(&tri.pts[0]), at(&tri.pts[1]), at(&tri.pts[2])], tri.uv, face.rect, art, &lit, &base, out);
             }
         }
+        if face.plane || face.ink <= 0.0 {
+            continue;
+        }
+        let mut lines = Path::new();
+        let mut any = false;
+        for (k, p) in pts.iter().enumerate() {
+            if face.edges.get(k) == Some(&true) {
+                lines.move_to(*p);
+                lines.line_to(pts[(k + 1) % pts.len()]);
+                any = true;
+            }
+        }
+        if any {
+            let stroke = Some(Stroke::new(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, face.ink));
+            out.items.push(DisplayItem { path: Arc::new(lines), fill: None, stroke, ..item });
+        }
     }
+}
+
+// a hair bigger, so neighbouring pieces leave no anti-aliasing seam
+fn grown(pts: &[Vec2]) -> Vec<Vec2> {
+    let n = pts.len().max(1) as f32;
+    let (x, y) = pts.iter().fold((0.0, 0.0), |s, p| (s.0 + p.x / n, s.1 + p.y / n));
+    pts.iter()
+        .map(|p| {
+            let (dx, dy) = (p.x - x, p.y - y);
+            let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+            Vec2::new(p.x + dx / len * 0.6, p.y + dy / len * 0.6)
+        })
+        .collect()
 }
 
 /// The square of a graphic, in its own units, that covers a whole texture.
@@ -291,9 +321,9 @@ fn triangle_map(from: [Vec2; 3], to: [Vec2; 3]) -> Option<Affine> {
     Some(basis(to).mul(&basis(from).inverse()?))
 }
 
-// lays a bitmap or a graphic over a face, one triangle at a time
+// lays a bitmap or a graphic over one triangle
 #[allow(clippy::too_many_arguments)]
-fn draw_texture(doc: &Document, tex: anicraft_mesh3d::scene::Tex, pts: &[Vec2], uv: &[[f32; 2]], frame: u32, cx: &Ctx<'_>, base: &DisplayItem, out: &mut DisplayList) {
+fn draw_texture(doc: &Document, tex: anicraft_mesh3d::scene::Tex, to: [Vec2; 3], uv: [[f32; 2]; 3], rect: [f32; 4], frame: u32, cx: &Ctx<'_>, base: &DisplayItem, out: &mut DisplayList) {
     use anicraft_mesh3d::scene::Tex;
     let bitmap = match tex {
         Tex::Bitmap(id) => doc.bitmap(crate::BitmapId(id)),
@@ -303,31 +333,22 @@ fn draw_texture(doc: &Document, tex: anicraft_mesh3d::scene::Tex, pts: &[Vec2], 
         Tex::Graphic(id) if cx.depth < 8 => cx.work.symbol(doc, SymbolId(id)),
         _ => None,
     };
-    let (w, h) = bitmap.map_or((TEXTURE_SIZE, TEXTURE_SIZE), |b| (b.width as f32, b.height as f32));
-    for k in 1..pts.len().saturating_sub(1) {
-        let corners = [0, k, k + 1];
-        let (Some(to), Some(from)) = (
-            corners.iter().map(|&i| pts.get(i).copied()).collect::<Option<Vec<_>>>(),
-            corners.iter().map(|&i| uv.get(i).map(|t| Vec2::new(t[0] * w, t[1] * h))).collect::<Option<Vec<_>>>(),
-        ) else {
-            return;
-        };
-        let (Ok(to), Ok(from)) = (<[Vec2; 3]>::try_from(to), <[Vec2; 3]>::try_from(from)) else { return };
-        let Some(map) = triangle_map(from, to) else { continue };
-        if !cx.work.spend(1) {
-            return;
-        }
-        let path = Arc::new(polygon(&to));
-        if let Some(b) = bitmap {
-            let fill = Some(Paint::Bitmap { bitmap: b.id, repeat: true, matrix: map });
-            out.items.push(DisplayItem { path, fill, image: b.pixels(), smooth: b.smoothing, ..base.clone() });
-        } else if let Some(sym) = graphic {
-            let clip = out.clip_parents.len() as u32;
-            out.clip_parents.push(cx.clip);
-            out.items.push(DisplayItem { path, masks: Some(clip), ..base.clone() });
-            let inner = Ctx { xf: cx.xf.mul(&map), clip: Some(clip), depth: cx.depth + 1, slice: None, ..*cx };
-            eval_timeline(doc, &sym.timeline, frame % sym.timeline.frame_count().max(1), &inner, out, None);
-        }
+    let [x, y, w, h] = bitmap.map_or(rect, |b| [0.0, 0.0, b.width as f32, b.height as f32]);
+    let from = uv.map(|t| Vec2::new(x + t[0] * w, y + t[1] * h));
+    let Some(map) = triangle_map(from, to) else { return };
+    if !cx.work.spend(1) {
+        return;
+    }
+    let path = Arc::new(polygon(&grown(&to)));
+    if let Some(b) = bitmap {
+        let fill = Some(Paint::Bitmap { bitmap: b.id, repeat: true, matrix: map });
+        out.items.push(DisplayItem { path, fill, image: b.pixels(), smooth: b.smoothing, ..base.clone() });
+    } else if let Some(sym) = graphic {
+        let clip = out.clip_parents.len() as u32;
+        out.clip_parents.push(cx.clip);
+        out.items.push(DisplayItem { path, masks: Some(clip), ..base.clone() });
+        let inner = Ctx { xf: cx.xf.mul(&map), clip: Some(clip), depth: cx.depth + 1, slice: None, ..*cx };
+        eval_timeline(doc, &sym.timeline, frame % sym.timeline.frame_count().max(1), &inner, out, None);
     }
 }
 
@@ -346,7 +367,6 @@ pub fn evaluate_scene(doc: &Document, scene: usize, frame: u32) -> DisplayList {
     let mut out = DisplayList::default();
     let work = Work::new(MAX_EVAL_ELEMENTS);
     eval_timeline(doc, doc.timeline(scene), frame, &Ctx::top(Affine::IDENTITY, &work), &mut out, None);
-    add_scene3d(doc, frame, &mut out);
     out.left_out = work.ran_out();
     out
 }
@@ -1334,7 +1354,8 @@ fn eval_element(doc: &Document, cx: &Ctx<'_>, lc: &LayerCtx<'_>, el: &Element, o
         }
         ElementKind::Symbol { symbol, loop_mode, first_frame, blend, filters, .. } => {
             let Some(sym) = cx.work.symbol(doc, *symbol) else { return };
-            let len = sym.timeline.frame_count();
+            let item_3d = doc.library_tree.items3d.get(&symbol.0);
+            let len = item_3d.map_or_else(|| sym.timeline.frame_count(), |i| length_3d(doc, i));
             let local = match (sym.kind, &child) {
                 // A graphic keeps step with this timeline: loop mode and first frame apply.
                 (SymbolKind::Graphic, _) => loop_mode.local_frame(frame.saturating_sub(kf_start), *first_frame, len),
@@ -1365,8 +1386,10 @@ fn eval_element(doc: &Document, cx: &Ctx<'_>, lc: &LayerCtx<'_>, el: &Element, o
             // A symbol with 9-slice guides, scaled: its shapes are sliced (ADR 0055).
             let slice = crate::nine_slice::slicing(doc, sym, &el.transform).map(|s| Slicing { post: layer_xf.mul(&s.post), ..s });
             let inner = Ctx { work: cx.work, xf, color, depth: cx.depth + 1, root: Some((root_layer, root_el)), outline: layer_outline, stage: cx.stage, clip, masks, guide, group, camera: None, slice };
-            match doc.library_tree.items3d.get(&symbol.0) {
-                Some(item) => draw_3d(doc, &item.scene, local, &inner, out),
+            // looping artwork keeps its own time rather than restarting with the item
+            let art = if *loop_mode == crate::LoopMode::Loop { frame.saturating_sub(kf_start).saturating_add(*first_frame) } else { local };
+            match item_3d {
+                Some(item) => draw_3d(doc, &item.scene, local, art, &inner, out),
                 None => eval_timeline(doc, &sym.timeline, local, &inner, out, child.as_ref()),
             }
         }

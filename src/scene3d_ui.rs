@@ -52,7 +52,7 @@ pub fn show(app: &mut crate::app::App,ctx: &Context,mesh: &Mesh,open: &mut bool)
             if ui.button("Key camera").clicked() { sc.cam.insert(frame,free); }
             if ui.button("Clear camera keys").clicked() { sc.cam.clear(); }
         });
-        let (res,paint) = ui.allocate_painter(ui.available_size().max(vec2(320.0,240.0)),Sense::drag());
+        let (res,paint) = ui.allocate_painter(vec2(ui.available_width().max(320.0),240.0),Sense::drag());
         let keyed = pose_at(&sc.cam,frame);
         if res.dragged() {
             free = keyed.unwrap_or(free);
@@ -61,27 +61,19 @@ pub fn show(app: &mut crate::app::App,ctx: &Context,mesh: &Mesh,open: &mut bool)
         }
         ui.data_mut(|d| d.insert_temp(cam_id,free));
         let cam = if res.dragged() { free } else { keyed.unwrap_or(free) };
-        let (sp,cp) = cam.rot[0].to_radians().sin_cos();
-        let (sy,cy) = cam.rot[1].to_radians().sin_cos();
+        let mut view = sc.clone();
+        view.cam.clear();
+        view.cam.insert(0,cam);
         let zoom = res.rect.height()/8.0;
         let vis = ui.visuals();
-        let mut faces = Vec::new();
-        for (i,o) in sc.objs.iter().enumerate() {
-            let pose = pose_at(&o.keys,frame).unwrap_or(o.pose);
-            let pts: Vec<_> = o.mesh.verts.iter().map(|&v| {
-                let [x,y,z] = pose.apply(v);
-                let depth = z*cy-x*sy;
-                (res.rect.center()+vec2(x*cy+z*sy,-(y*cp-depth*sp))*zoom,y*sp+depth*cp)
-            }).collect();
-            for f in &o.mesh.faces {
-                let d = f.iter().map(|&k| pts[k].1).sum::<f32>()/f.len() as f32;
-                faces.push((d,i,o.color.unwrap_or(anicraft_mesh3d::scene::TOON),f.iter().map(|&k| pts[k].0).collect::<Vec<_>>()));
-            }
-        }
-        faces.sort_by(|a,b| a.0.total_cmp(&b.0));
-        for (_,i,[r,g,b],pts) in faces {
-            let line = if i==sel { vis.selection.bg_fill } else { vis.text_color() };
+        for face in view.project(frame) {
+            let pts: Vec<_> = face.pts.iter().map(|p| res.rect.center()+vec2(p.0,p.1)*zoom).collect();
+            let [r,g,b] = face.rgb;
+            let line = if face.obj==sel { vis.selection.bg_fill } else { vis.text_color() };
             paint.add(Shape::convex_polygon(pts,egui::Color32::from_rgb(r,g,b),Stroke::new(1.0,line)));
+        }
+        if ui.button("Save as threeD").clicked() {
+            app.run("library.save_3d",serde_json::json!({"name": "Scene", "flat": false, "scene": sc}));
         }
     });
     ctx.data_mut(|d| d.insert_temp(sel_id,sel));

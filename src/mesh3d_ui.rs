@@ -60,7 +60,21 @@ pub fn demo(app: &mut crate::app::App,which: &str) {
         let scene = Scene{objs: vec![obj], ..Default::default()};
         app.run("library.save_3d",json!({"name": name, "flat": true, "scene": scene})).and_then(|v| v["symbol"].as_u64())
     };
-    if which=="meshstage" {
+    if which=="scene3d" {
+        let art = app.run("library.new_symbol",json!({"name": "Hero card"})).and_then(|v| v["symbol"].as_u64());
+        app.run("draw.ellipse",json!({"x": -90, "y": -130, "w": 180, "h": 180, "fill": "#f2c14e", "stroke": "#1b2a4a", "stroke_width": 6, "object": false}));
+        app.run("draw.rect",json!({"x": -60, "y": 50, "w": 120, "h": 110, "fill": "#e8553b", "stroke": "#1b2a4a", "stroke_width": 6, "object": false}));
+        app.run("symbol.exit",json!({}));
+        let floor = Obj{name: "floor".into(), mesh: Mesh::quad(9.0,7.0), pose: anicraft_mesh3d::scene::Pose{pos: [0.0,-2.1,0.0], rot: [-90.0,0.0,0.0], scale: 1.0}, color: Some([120,110,170]), ..Default::default()};
+        let block = |x: f32,z: f32,color| Obj{name: "box".into(), mesh: cube.clone(), pose: anicraft_mesh3d::scene::Pose{pos: [x,-1.1,z], ..Default::default()}, color: Some(color), ..Default::default()};
+        let mut scene = Scene{objs: vec![floor,block(-2.2,0.5,[242,158,77]),block(2.0,-1.5,[90,190,230])], ..Default::default()};
+        scene.cam.insert(0,anicraft_mesh3d::scene::Pose{rot: [18.0,28.0,0.0], ..Default::default()});
+        let made = app.run("library.save_3d",json!({"name": "Shot", "flat": false, "scene": scene})).and_then(|v| v["symbol"].as_u64());
+        if let (Some(id),Some(art)) = (made,art) {
+            app.run("library.add_plane",json!({"graphic": art, "target": id}));
+            app.run("library.place",json!({"symbol": id, "x": 640, "y": 360}));
+        }
+    } else if which=="meshstage" {
         let a = save(app,"Bevel box",cube,[242,158,77]);
         let b = save(app,"Toon ball",Mesh::sphere(),[90,190,230]);
         let c = save(app,"Toon cone",Mesh::cone(),[150,210,110]);
@@ -161,14 +175,57 @@ fn obj_texture(model: &std::path::Path,obj: &str) -> Option<Vec<u8>> {
     beside(model,map.split_whitespace().last()?)
 }
 
+// position, turn and size of an object or the camera, with a key button
+fn pose_rows(app: &mut crate::app::App,ui: &mut egui::Ui,symbol: u64,object: Option<usize>,name: &str,mut pose: anicraft_mesh3d::scene::Pose) {
+    ui.push_id(("pose",object),|ui| {
+        let mut changed = false;
+        let mut key = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(name);
+            key = ui.button("\u{25C6}").on_hover_text("Key at this frame").clicked();
+            for (label,values,speed) in [("pos",&mut pose.pos,0.05),("rot",&mut pose.rot,1.0)] {
+                for (axis,v) in ["x","y","z"].iter().zip(values) {
+                    changed |= ui.add(egui::DragValue::new(v).speed(speed).prefix(format!("{label} {axis} "))).changed();
+                }
+            }
+            if object.is_some() {
+                changed |= ui.add(egui::DragValue::new(&mut pose.scale).speed(0.02).prefix("size ")).changed();
+            }
+        });
+        if changed || key {
+            app.run("library.set_pose",serde_json::json!({"symbol": symbol, "object": object, "pose": pose, "frame": app.s.frame, "key": key}));
+        }
+    });
+}
+
 /// The meshD / threeD material rows in Properties.
 pub fn material_rows(app: &mut crate::app::App,ui: &mut egui::Ui,symbol: u64) {
     use anicraft_mesh3d::scene::{TOON,Tex};
-    let Some(item) = app.s.doc.library_tree.items3d.get(&symbol) else { return };
+    let Some(item) = app.s.doc.library_tree.items3d.get(&symbol) else {
+        if ui.button("Make 3D plane").on_hover_text("A new threeD item showing this animation on a flat card").clicked()
+            && let Some(made) = app.run("library.add_plane",serde_json::json!({"graphic": symbol}))
+        {
+            app.run("library.place",serde_json::json!({"symbol": made["symbol"], "x": app.s.doc.stage.width/2, "y": app.s.doc.stage.height/2}));
+        }
+        return;
+    };
     let objs: Vec<_> = item.scene.objs.iter().map(|o| (o.name.clone(),o.tex,o.color.unwrap_or(TOON),o.glow.unwrap_or(1.0),o.ink.unwrap_or(1.5))).collect();
     let mut choices: Vec<(Option<Tex>,String)> = vec![(None,"Colour only".into())];
     choices.extend(app.s.doc.bitmaps.iter().map(|b| (Some(Tex::Bitmap(b.id.0)),format!("Bitmap: {}",b.name))));
     choices.extend(app.s.doc.library.iter().filter(|s| !app.s.doc.library_tree.items3d.contains_key(&s.id.0)).map(|s| (Some(Tex::Graphic(s.id.0)),format!("Graphic: {}",s.name))));
+    let poses: Vec<_> = item.scene.objs.iter().map(|o| anicraft_mesh3d::scene::pose_at(&o.keys,app.s.frame).unwrap_or(o.pose)).collect();
+    let camera = anicraft_mesh3d::scene::pose_at(&item.scene.cam,app.s.frame).unwrap_or(anicraft_mesh3d::scene::Pose{rot: [25.0,30.0,0.0], ..Default::default()});
+    pose_rows(app,ui,symbol,None,"Camera",camera);
+    for (i,pose) in poses.into_iter().enumerate() {
+        pose_rows(app,ui,symbol,Some(i),objs.get(i).map_or("",|o| o.0.as_str()),pose);
+    }
+    let art: Vec<(u64,String)> = app.s.doc.library.iter().filter(|s| s.id.0!=symbol && !app.s.doc.library_tree.items3d.contains_key(&s.id.0)).map(|s| (s.id.0,s.name.clone())).collect();
+    egui::ComboBox::from_id_salt("add_plane").selected_text("+ 2D plane").show_ui(ui,|ui| {
+        for (graphic,name) in art {
+            if ui.button(name).clicked() { app.run("library.add_plane",serde_json::json!({"graphic": graphic, "target": symbol})); }
+        }
+    });
+    let Some(item) = app.s.doc.library_tree.items3d.get(&symbol) else { return };
     ui.label(if item.flat { "meshD: toon emission material" } else { "threeD: toon emission materials" });
     let mut change = None;
     for (i,(name,tex,mut color,mut glow,mut ink)) in objs.into_iter().enumerate() {
@@ -395,7 +452,7 @@ pub fn viewport(app: &mut crate::app::App,ui: &mut egui::Ui) -> bool {
     let dot = |a: V3,b: V3| a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
     let zoom = area.height()/6.0*v.zoom;
     let mid = area.center();
-    let screen = |p: V3| mid+vec2(dot(p,right),-dot(p,up))*zoom;
+    let screen = |p: V3| mid+vec2(dot(p,right),-dot(p,up))*zoom*anicraft_mesh3d::render::lens(dot(p,fwd));
     for i in -5..=5 {
         let t = i as f32;
         let grid = Stroke::new(1.0,vis.weak_text_color().gamma_multiply(0.35));

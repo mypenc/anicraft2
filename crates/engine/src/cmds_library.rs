@@ -32,6 +32,8 @@ pub fn specs() -> Vec<CommandSpec> {
         c("library.import_obj", "Import OBJ as meshD", "", None, "{name, obj: OBJ text, texture?: base64 image} → {symbol, name, bitmap?}: a meshD item; the texture becomes a library bitmap", true, import_obj),
         c("library.set_material", "Set meshD Material", "", None, "{symbol, object?: index (default 0), tex: {Bitmap: id} | {Graphic: id} | null, color?: [r, g, b], glow?: toon emission strength (no lights or shadows), ink?: outline width, 0 for none}", true, set_material),
         c("library.import_model", "Import glTF or FBX", "", None, "{name, format: glb | gltf | fbx, data: base64, files?: {file name: base64}} → {symbol, name, bitmaps}: a meshD (one part) or threeD item; textures become library bitmaps", true, import_model),
+        c("library.add_plane", "Add 2D Plane", "", None, "{graphic: symbol id, target?: 3D item id (default: a new threeD item)} → {symbol, object}: puts a graphic or movie clip in 3D as a flat animated card", true, add_plane),
+        c("library.set_pose", "Pose 3D Object", "", None, "{symbol, object?: index (omit for the camera), pose: {pos, rot, scale}, frame, key?: bool}", true, set_pose),
         c("library.set_uvs", "Edit meshD UVs", "", None, "{symbol, object?: index (default 0), uvs: per face, per corner [u, v]}", true, set_uvs),
         c("library.set_scene", "Edit 3D Scene", "", None, "{scene: {objs, cam}} replaces the document's 3D scene", true, set_scene),
         c("library.rename", "Rename", "", None, "{symbol | bitmap | sound | folder: id, name} renames a Library item or folder; the name must be free in its folder (case aside) and can't hold “/”", true, rename),
@@ -355,6 +357,84 @@ fn import_model(s: &mut Session, p: &Value) -> Result<Value> {
     let mut out = save_3d(s, &json!({"name": name, "flat": flat, "scene": scene}))?;
     out["bitmaps"] = json!(bitmaps.len());
     Ok(out)
+}
+
+fn add_plane(s: &mut Session, p: &Value) -> Result<Value> {
+    let graphic = p.get("graphic").and_then(Value::as_u64).ok_or_else(|| EngineError::Param("graphic is required".into()))?;
+    if s.doc.library_tree.items3d.contains_key(&graphic) {
+        return Err(EngineError::Param("a plane shows 2D artwork, not a 3D item".into()));
+    }
+    let sym = s.doc.symbol(SymbolId(graphic)).ok_or_else(|| EngineError::Param("no such symbol".into()))?;
+    let art_name = sym.name.clone();
+    // the card covers everything the artwork reaches on any keyframe
+    let mut bounds: Option<(f32, f32, f32, f32)> = None;
+    for element in sym.timeline.layers.iter().flat_map(|l| &l.keyframes).flat_map(|k| &k.elements).take(2_000) {
+        let r = element.bounds(&s.doc);
+        if [r.min.x, r.min.y, r.max.x, r.max.y].iter().all(|v| v.is_finite()) && r.max.x > r.min.x && r.max.y > r.min.y {
+            let b = bounds.unwrap_or((r.min.x, r.min.y, r.max.x, r.max.y));
+            bounds = Some((b.0.min(r.min.x), b.1.min(r.min.y), b.2.max(r.max.x), b.3.max(r.max.y)));
+        }
+    }
+    let (x0, y0, x1, y1) = bounds.unwrap_or((-128.0, -128.0, 128.0, 128.0));
+    let rect = [x0 - 4.0, y0 - 4.0, x1 - x0 + 8.0, y1 - y0 + 8.0];
+    let target = p.get("target").and_then(Value::as_u64);
+    let (mut item, name) = match target {
+        Some(id) => {
+            let item = s.doc.library_tree.items3d.get(&id).cloned().ok_or_else(|| EngineError::Param("no such 3D item".into()))?;
+            let name = s.doc.symbol(SymbolId(id)).map(|y| y.name.clone()).ok_or_else(|| EngineError::Param("no such 3D item".into()))?;
+            (item, name)
+        }
+        None => (Default::default(), s.doc.numbered_name(None, &format!("{art_name} 3D"), 1)),
+    };
+    if item.scene.objs.len() >= 64 {
+        return Err(EngineError::State("a 3D item holds at most 64 objects".into()));
+    }
+    if target.is_none() {
+        item.scene.cam.insert(0, Default::default());
+    }
+    // 80 stage units to one 3D unit, so a new card looks its 2D size
+    let mesh = anicraft_mesh3d::Mesh::quad(rect[2] / 80.0, rect[3] / 80.0);
+    let object = item.scene.objs.len();
+    // where the artwork sits around its registration point, so 2D layout carries over
+    let pose = anicraft_mesh3d::scene::Pose { pos: [(rect[0] + rect[2] / 2.0) / 80.0, -(rect[1] + rect[3] / 2.0) / 80.0, 0.0], ..Default::default() };
+    item.scene.objs.push(anicraft_mesh3d::scene::Obj { name: art_name, mesh, pose, tex: Some(anicraft_mesh3d::scene::Tex::Graphic(graphic)), plane: true, rect: Some(rect), ..Default::default() });
+    let mut out = save_3d(s, &json!({"name": name, "flat": false, "scene": item.scene}))?;
+    out["object"] = json!(object);
+    Ok(out)
+}
+
+fn set_pose(s: &mut Session, p: &Value) -> Result<Value> {
+    let symbol = p.get("symbol").and_then(Value::as_u64).ok_or_else(|| EngineError::Param("symbol is required".into()))?;
+    let pose = p.get("pose").and_then(|v| serde_json::from_value::<anicraft_mesh3d::scene::Pose>(v.clone()).ok()).filter(|p| p.pos.iter().chain(&p.rot).chain([&p.scale]).all(|v| v.is_finite()));
+    let Some(pose) = pose else { return Err(EngineError::Param("pose is {pos, rot, scale}".into())) };
+    let frame = p.get("frame").and_then(Value::as_u64).unwrap_or(0).min(9_999) as u32;
+    let key = opt_bool(p, "key")?.unwrap_or(false);
+    let object = p.get("object").and_then(Value::as_u64);
+    let item = Arc::make_mut(&mut s.doc.library_tree).items3d.get_mut(&symbol).ok_or_else(|| EngineError::Param("no such 3D item".into()))?;
+    match object {
+        None => {
+            // an unkeyed camera is one key at the start
+            let at = if key || !item.scene.cam.is_empty() && !item.scene.cam.keys().eq([&0]) { frame } else { 0 };
+            item.scene.cam.insert(at, pose);
+        }
+        Some(i) => {
+            let o = item.scene.objs.get_mut(i as usize).ok_or_else(|| EngineError::Param("no such 3D object".into()))?;
+            if key || !o.keys.is_empty() {
+                o.keys.insert(frame, pose);
+            } else {
+                o.pose = pose;
+            }
+        }
+    }
+    let frames = item.scene.length();
+    if let Some(sym) = s.doc.library.iter_mut().find(|y| y.id.0 == symbol) {
+        for layer in &mut Arc::make_mut(sym).timeline.layers {
+            if let Some(k) = Arc::make_mut(layer).keyframes.first_mut() {
+                Arc::make_mut(k).duration = frames;
+            }
+        }
+    }
+    Ok(json!({}))
 }
 
 fn save_mesh(s: &mut Session, p: &Value) -> Result<Value> {

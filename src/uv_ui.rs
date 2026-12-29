@@ -135,6 +135,7 @@ pub fn overlay(app: &mut crate::app::App,ctx: &Context,origin: Pos2,zoom: f32,ca
         st.pitch = (st.pitch+res.drag_delta().y*0.5).clamp(-89.0,89.0);
         let mut live = obj.clone();
         live.mesh.uvs = uvs.clone();
+        live.tex = Some(Tex::Graphic(graphic.0));
         let mut item = Item{flat: true, ..Default::default()};
         item.scene.objs.push(live);
         item.scene.cam.insert(0,Pose{rot: [st.pitch,st.yaw,0.0], ..Default::default()});
@@ -146,11 +147,11 @@ pub fn overlay(app: &mut crate::app::App,ctx: &Context,origin: Pos2,zoom: f32,ca
             paint.add(egui::Shape::convex_polygon(pts.clone(),Color32::from_rgb(r,g,b),Stroke::new(1.0,Color32::BLACK)));
             let Some(picture) = &st.picture else { continue };
             let mut mesh = egui::Mesh::with_texture(picture.1.id());
-            for (p,uv) in pts.iter().zip(&face.uv) {
-                mesh.vertices.push(egui::epaint::Vertex{pos: *p, uv: pos2(uv[0],uv[1]), color: Color32::WHITE});
-            }
-            for k in 1..mesh.vertices.len().saturating_sub(1) as u32 {
-                mesh.indices.extend([0,k,k+1]);
+            for tri in &face.tris {
+                for (p,uv) in tri.pts.iter().zip(&tri.uv) {
+                    mesh.indices.push(mesh.vertices.len() as u32);
+                    mesh.vertices.push(egui::epaint::Vertex{pos: rect.center()+vec2(p.0,p.1)*unit, uv: pos2(uv[0],uv[1]), color: Color32::WHITE});
+                }
             }
             paint.add(mesh);
         }

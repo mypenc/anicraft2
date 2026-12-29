@@ -1,5 +1,6 @@
 mod bevel;
 mod ops;
+pub mod render;
 pub mod scene;
 
 pub type V3 = [f32;3];
@@ -30,6 +31,13 @@ impl Mesh {
         if self.uvs.len()>self.faces.len() || self.uvs.iter().any(|u| u.len()>64) || self.uvs.iter().flatten().flatten().any(|c| !c.is_finite()) { return None; }
         self.sel = vec![false;n];
         Some(self)
+    }
+    // an upright card facing +z, its artwork the right way up
+    pub fn quad(w: f32,h: f32) -> Self {
+        let (x,y) = (w/2.0,h/2.0);
+        let mut m = Self::new(vec![[-x,y,0.0],[-x,-y,0.0],[x,-y,0.0],[x,y,0.0]],vec![vec![0,1,2,3]]);
+        m.uvs = vec![vec![[0.0,0.0],[0.0,1.0],[1.0,1.0],[1.0,0.0]]];
+        m
     }
     fn new(verts: Vec<V3>,faces: Vec<Vec<usize>>) -> Self {
         let sel = vec![false;verts.len()];
