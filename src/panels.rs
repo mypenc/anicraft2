@@ -1086,7 +1086,10 @@ pub(crate) fn element_title(doc: &anicraft_engine::doc::Document, e: &anicraft_e
         ElementKind::Shape(_) => tr!("Shape").to_string(),
         ElementKind::Symbol { symbol, .. } => match doc.symbol(*symbol) {
             Some(s) => match s.kind {
-                SymbolKind::Graphic => tr!("Graphic: {name}", name = s.name),
+                SymbolKind::Graphic => match app.s.doc.library_tree.items3d.get(&s.id.0) {
+                    Some(item) => format!("{}: {}", if item.flat { "meshD" } else { "threeD" }, s.name), // i18n-exempt: type names
+                    None => tr!("Graphic: {name}", name = s.name),
+                },
                 SymbolKind::MovieClip => tr!("Movie clip: {name}", name = s.name),
                 SymbolKind::Button => tr!("Button: {name}", name = s.name),
             },

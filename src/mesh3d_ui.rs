@@ -17,6 +17,11 @@ struct View {
     mode: u8, //1 vert, 2 edge, 3 face
     hist: Vec<Mesh>,
     bevel: f32,
+    xray: bool,
+    snap: bool,
+    cutting: bool,
+    looping: bool,
+    zoom: f32,
 }
 
 impl View {
@@ -27,7 +32,7 @@ impl View {
 }
 
 fn load(ctx: &Context) -> View {
-    ctx.data_mut(|d| d.get_temp(Id::new("mesh3d"))).unwrap_or_else(|| View{open: false, hover: false, mesh: Mesh::cube(), yaw: 0.6, pitch: 0.5, soft: false, radius: 2.0, op: None, axis: None, name: "Mesh".into(), scene: false, mode: 1, hist: Vec::new(), bevel: 0.2})
+    ctx.data_mut(|d| d.get_temp(Id::new("mesh3d"))).unwrap_or_else(|| View{open: false, hover: false, mesh: Mesh::cube(), yaw: 0.6, pitch: 0.5, soft: false, radius: 2.0, op: None, axis: None, name: "Mesh".into(), scene: false, mode: 1, hist: Vec::new(), bevel: 0.2, xray: false, snap: false, cutting: false, looping: false, zoom: 1.0})
 }
 fn save(ctx: &Context,v: View) {
     ctx.data_mut(|d| d.insert_temp(Id::new("mesh3d"),v));
@@ -57,8 +62,8 @@ pub fn demo(app: &mut crate::app::App,which: &str) {
     };
     if which=="meshstage" {
         let a = save(app,"Bevel box",cube,[242,158,77]);
-        let b = save(app,"Ball",Mesh::sphere(),[90,190,230]);
-        let c = save(app,"Cone",Mesh::cone(),[150,210,110]);
+        let b = save(app,"Toon ball",Mesh::sphere(),[90,190,230]);
+        let c = save(app,"Toon cone",Mesh::cone(),[150,210,110]);
         for (id,x) in [(b,300),(c,980),(a,640)] {
             if let Some(id) = id { app.run("library.place",json!({"symbol": id, "x": x, "y": 360})); }
         }
@@ -125,6 +130,10 @@ pub fn keys(ctx: &Context) {
             if hit(ctx,none,k) { v.axis = Some(a); }
         }
         if hit(ctx,none,Key::O) { v.soft = !v.soft; }
+        if hit(ctx,Modifiers::ALT,Key::Z) { v.xray = !v.xray; }
+        if hit(ctx,Modifiers::COMMAND,Key::R) { v.cutting = !v.cutting; }
+        if hit(ctx,Modifiers::SHIFT,Key::Tab) { v.snap = !v.snap; }
+        if v.op.is_none() && hit(ctx,Modifiers::SHIFT,Key::M) { v.mark(); v.mesh.merge_selected(); }
         if hit(ctx,none,Key::A) {
             let all = !v.mesh.sel.iter().all(|s| *s);
             v.mesh.sel.fill(all);
@@ -189,125 +198,288 @@ pub fn material_rows(app: &mut crate::app::App,ui: &mut egui::Ui,symbol: u64) {
     if let Some(p) = change { app.run("library.set_material",p); }
 }
 
+#[derive(Clone,Copy)]
+enum Glyph { Cube,Sphere,Cone,Cylinder,Vert,Edge,Face,Xray,Snap,Soft,Cut,Loop,Extrude,Bevel,Chamfer,Merge,Weld,Mirror,Delete,Undo,Import,Export,Save,Scene,Close }
+
+// line drawings on a unit square
+fn strokes(g: Glyph) -> &'static [&'static [(f32,f32)]] {
+    match g {
+        Glyph::Cube => &[&[(0.1,0.3),(0.65,0.3),(0.65,0.9),(0.1,0.9),(0.1,0.3),(0.35,0.1),(0.9,0.1),(0.9,0.7),(0.65,0.9)],&[(0.65,0.3),(0.9,0.1)]],
+        Glyph::Sphere => &[&[(0.5,0.05),(0.82,0.18),(0.95,0.5),(0.82,0.82),(0.5,0.95),(0.18,0.82),(0.05,0.5),(0.18,0.18),(0.5,0.05)],&[(0.05,0.5),(0.3,0.66),(0.7,0.66),(0.95,0.5)]],
+        Glyph::Cone => &[&[(0.5,0.05),(0.92,0.8),(0.5,0.95),(0.08,0.8),(0.5,0.05)]],
+        Glyph::Cylinder => &[&[(0.15,0.2),(0.5,0.05),(0.85,0.2),(0.5,0.35),(0.15,0.2),(0.15,0.8),(0.5,0.95),(0.85,0.8),(0.85,0.2)]],
+        Glyph::Vert => &[&[(0.15,0.85),(0.5,0.15),(0.85,0.85)],&[(0.42,0.1),(0.58,0.1),(0.58,0.24),(0.42,0.24),(0.42,0.1)]],
+        Glyph::Edge => &[&[(0.15,0.85),(0.85,0.15)],&[(0.08,0.78),(0.22,0.92)],&[(0.78,0.08),(0.92,0.22)]],
+        Glyph::Face => &[&[(0.15,0.15),(0.85,0.15),(0.85,0.85),(0.15,0.85),(0.15,0.15)],&[(0.15,0.55),(0.55,0.15)],&[(0.15,0.85),(0.85,0.15)],&[(0.45,0.85),(0.85,0.45)]],
+        Glyph::Xray => &[&[(0.05,0.3),(0.6,0.3),(0.6,0.9),(0.05,0.9),(0.05,0.3)],&[(0.4,0.1),(0.95,0.1),(0.95,0.7),(0.4,0.7),(0.4,0.1)]],
+        Glyph::Snap => &[&[(0.2,0.1),(0.2,0.6),(0.35,0.85),(0.65,0.85),(0.8,0.6),(0.8,0.1)],&[(0.08,0.3),(0.32,0.3)],&[(0.68,0.3),(0.92,0.3)]],
+        Glyph::Soft => &[&[(0.05,0.85),(0.3,0.75),(0.5,0.15),(0.7,0.75),(0.95,0.85)]],
+        Glyph::Cut => &[&[(0.1,0.15),(0.9,0.15),(0.9,0.85),(0.1,0.85),(0.1,0.15)],&[(0.5,0.02),(0.5,0.98)]],
+        Glyph::Loop => &[&[(0.5,0.1),(0.9,0.5),(0.5,0.9),(0.1,0.5),(0.5,0.1)],&[(0.35,0.5),(0.65,0.5)]],
+        Glyph::Extrude => &[&[(0.15,0.55),(0.15,0.9),(0.85,0.9),(0.85,0.55)],&[(0.5,0.75),(0.5,0.1),(0.3,0.3)],&[(0.5,0.1),(0.7,0.3)]],
+        Glyph::Bevel => &[&[(0.1,0.9),(0.1,0.4),(0.4,0.1),(0.9,0.1)]],
+        Glyph::Chamfer => &[&[(0.1,0.9),(0.1,0.45),(0.45,0.1),(0.9,0.1)],&[(0.17,0.17),(0.27,0.27)]],
+        Glyph::Merge => &[&[(0.1,0.1),(0.5,0.5),(0.1,0.9)],&[(0.9,0.5),(0.5,0.5),(0.7,0.3)],&[(0.5,0.5),(0.7,0.7)]],
+        Glyph::Weld => &[&[(0.05,0.5),(0.4,0.5),(0.25,0.35)],&[(0.4,0.5),(0.25,0.65)],&[(0.95,0.5),(0.6,0.5),(0.75,0.35)],&[(0.6,0.5),(0.75,0.65)]],
+        Glyph::Mirror => &[&[(0.5,0.05),(0.5,0.95)],&[(0.35,0.2),(0.05,0.8),(0.35,0.8),(0.35,0.2)],&[(0.65,0.2),(0.95,0.8),(0.65,0.8),(0.65,0.2)]],
+        Glyph::Delete => &[&[(0.2,0.25),(0.3,0.95),(0.7,0.95),(0.8,0.25)],&[(0.1,0.22),(0.9,0.22)],&[(0.38,0.08),(0.62,0.08)]],
+        Glyph::Undo => &[&[(0.35,0.1),(0.1,0.35),(0.35,0.6)],&[(0.1,0.35),(0.65,0.35),(0.9,0.6),(0.7,0.9),(0.4,0.9)]],
+        Glyph::Import => &[&[(0.5,0.05),(0.5,0.65),(0.28,0.43)],&[(0.5,0.65),(0.72,0.43)],&[(0.1,0.7),(0.1,0.95),(0.9,0.95),(0.9,0.7)]],
+        Glyph::Export => &[&[(0.5,0.65),(0.5,0.05),(0.28,0.27)],&[(0.5,0.05),(0.72,0.27)],&[(0.1,0.7),(0.1,0.95),(0.9,0.95),(0.9,0.7)]],
+        Glyph::Save => &[&[(0.1,0.1),(0.75,0.1),(0.9,0.25),(0.9,0.9),(0.1,0.9),(0.1,0.1)],&[(0.3,0.9),(0.3,0.55),(0.7,0.55),(0.7,0.9)]],
+        Glyph::Scene => &[&[(0.05,0.25),(0.65,0.25),(0.65,0.8),(0.05,0.8),(0.05,0.25)],&[(0.65,0.45),(0.95,0.25),(0.95,0.8),(0.65,0.6)]],
+        Glyph::Close => &[&[(0.15,0.15),(0.85,0.85)],&[(0.85,0.15),(0.15,0.85)]],
+    }
+}
+
+fn tool(ui: &mut egui::Ui,g: Glyph,on: bool,tip: &str) -> bool {
+    let (rect,res) = ui.allocate_exact_size(vec2(28.0,28.0),Sense::click());
+    let vis = ui.visuals();
+    let back = if on { vis.selection.bg_fill } else if res.hovered() { vis.widgets.hovered.bg_fill } else { vis.widgets.inactive.bg_fill };
+    ui.painter().rect_filled(rect,4.0,back);
+    let art = rect.shrink(6.0);
+    for line in strokes(g) {
+        ui.painter().add(Shape::line(line.iter().map(|p| art.min+vec2(p.0,p.1)*art.width()).collect(),Stroke::new(1.5,vis.text_color())));
+    }
+    res.on_hover_text(tip).clicked()
+}
+
+fn to_segment(p: Pos2,a: Pos2,b: Pos2) -> f32 {
+    let d = b-a;
+    let t = ((p-a).dot(d)/d.length_sq().max(1e-6)).clamp(0.0,1.0);
+    p.distance(a+d*t)
+}
+
+// whether some nearer face covers the vertex on screen
+fn hidden(mesh: &Mesh,pts: &[Pos2],depth: &[f32],v: usize) -> bool {
+    mesh.faces.iter().filter(|f| !f.contains(&v)).any(|f| (1..f.len()-1).any(|k| {
+        let (a,b,c) = (f[0],f[k],f[k+1]);
+        let (u,w,p) = (pts[b]-pts[a],pts[c]-pts[a],pts[v]-pts[a]);
+        let area = u.x*w.y-u.y*w.x;
+        if area.abs()<1e-3 { return false; }
+        let (s,t) = ((p.x*w.y-p.y*w.x)/area,(u.x*p.y-u.y*p.x)/area);
+        s>=0.0 && t>=0.0 && s+t<=1.0 && depth[a]+(depth[b]-depth[a])*s+(depth[c]-depth[a])*t>depth[v]+1e-3
+    }))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn import(app: &mut crate::app::App,v: &mut View) {
+    let Some(path) = rfd::FileDialog::new().add_filter("OBJ",&["obj"]).pick_file() else { return };
+    let small = std::fs::metadata(&path).is_ok_and(|m| m.len()<8_000_000);
+    if small && let Ok(text) = std::fs::read_to_string(&path) && let Some(m) = Mesh::from_obj(&text) {
+        v.mark();
+        v.mesh = m;
+        v.op = None;
+        v.name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("Mesh").to_string();
+        let texture = obj_texture(&path,&text).map(|d| anicraft_engine::doc::base64_encode(&d));
+        app.run("library.import_obj",serde_json::json!({"name": v.name, "obj": text, "texture": texture}));
+    }
+}
+
+fn toolbar(app: &mut crate::app::App,ui: &mut egui::Ui,v: &mut View) {
+    for (g,make,tip) in [(Glyph::Cube,Mesh::cube as fn() -> Mesh,"Add cube"),(Glyph::Sphere,Mesh::sphere,"Add sphere"),(Glyph::Cone,Mesh::cone,"Add cone"),(Glyph::Cylinder,Mesh::cylinder,"Add cylinder")] {
+        if tool(ui,g,false,tip) { v.mark(); v.mesh = make(); v.op = None; }
+    }
+    ui.separator();
+    for (n,g,tip) in [(1,Glyph::Vert,"Vertex mode (1)"),(2,Glyph::Edge,"Edge mode (2)"),(3,Glyph::Face,"Face mode (3)")] {
+        if tool(ui,g,v.mode==n,tip) { v.mode = n; }
+    }
+    ui.separator();
+    if tool(ui,Glyph::Xray,v.xray,"X-ray (Alt+Z)") { v.xray = !v.xray; }
+    if tool(ui,Glyph::Snap,v.snap,"Snap to vertex while moving (Shift+Tab)") { v.snap = !v.snap; }
+    if tool(ui,Glyph::Soft,v.soft,"Proportional editing (O)") { v.soft = !v.soft; }
+    if tool(ui,Glyph::Loop,v.looping,"Loop select (Alt+click)") { v.looping = !v.looping; }
+    if tool(ui,Glyph::Cut,v.cutting,"Loop cut (Ctrl+R): click an edge") { v.cutting = !v.cutting; }
+    ui.separator();
+    if tool(ui,Glyph::Extrude,false,"Extrude (E)") { v.mark(); v.mesh.extrude(0.5); }
+    if tool(ui,Glyph::Bevel,false,"Bevel edges (Ctrl+B)") { v.mark(); v.mesh.bevel_edges(v.bevel); }
+    if tool(ui,Glyph::Chamfer,false,"Bevel vertices (Ctrl+Shift+B)") { v.mark(); v.mesh.bevel_verts(v.bevel); }
+    ui.add(egui::DragValue::new(&mut v.bevel).range(0.01..=1.0).speed(0.01)).on_hover_text("Bevel width");
+    if tool(ui,Glyph::Merge,false,"Merge selected at centre (Shift+M)") { v.mark(); v.mesh.merge_selected(); }
+    if tool(ui,Glyph::Weld,false,"Merge by distance") { v.mark(); v.mesh.merge_by_distance(0.05); }
+    if tool(ui,Glyph::Mirror,false,"Mirror (M)") { v.mark(); v.mesh.mirror(v.axis.unwrap_or(0)); }
+    if tool(ui,Glyph::Delete,false,"Delete (Del)") { v.mark(); v.mesh.delete(); }
+    if tool(ui,Glyph::Undo,false,"Undo (Ctrl+Z)") && let Some(m) = v.hist.pop() { v.mesh = m; v.op = None; }
+    ui.separator();
+    #[cfg(not(target_arch = "wasm32"))]
+    if tool(ui,Glyph::Import,false,"Import OBJ") { import(app,v); }
+    ui.add(egui::TextEdit::singleline(&mut v.name).desired_width(90.0));
+    if tool(ui,Glyph::Save,false,"Save as meshD") {
+        let obj = anicraft_mesh3d::scene::Obj{name: v.name.clone(), mesh: v.mesh.clone(), ..Default::default()};
+        let scene = anicraft_mesh3d::scene::Scene{objs: vec![obj], ..Default::default()};
+        app.run("library.save_3d",serde_json::json!({"name": v.name, "flat": true, "scene": scene}));
+    }
+    if tool(ui,Glyph::Scene,v.scene,"3D scene: keys and camera") { v.scene = !v.scene; }
+    let meshes: Vec<String> = app.s.doc.library_tree.meshes.keys().cloned().collect();
+    if !meshes.is_empty() {
+        egui::ComboBox::from_id_salt("mesh_open").width(60.0).selected_text("Open").show_ui(ui,|ui| {
+            for name in meshes {
+                if ui.button(&name).clicked() && let Some(m) = app.s.doc.library_tree.meshes.get(&name).cloned().and_then(Mesh::checked) {
+                    v.mesh = m;
+                    v.name = name;
+                    v.op = None;
+                }
+            }
+        });
+    }
+    if tool(ui,Glyph::Close,false,"Back to the stage (Ctrl+Alt+3)") { v.open = false; v.hover = false; v.op = None; }
+}
+
+/// Draws the mesh editor in place of the stage while it is on.
+pub fn viewport(app: &mut crate::app::App,ui: &mut egui::Ui) -> bool {
+    let ctx = ui.ctx().clone();
+    let mut v = load(&ctx);
+    let area = ui.max_rect();
+    if !v.open {
+        egui::Area::new(Id::new("mesh_toggle")).order(egui::Order::Foreground).fixed_pos(area.right_top()+vec2(-42.0,8.0)).show(&ctx,|ui| {
+            if tool(ui,Glyph::Cube,false,"Edit 3D mesh (Ctrl+Alt+3)") { v.open = true; }
+        });
+        save(&ctx,v);
+        return false;
+    }
+    let res = ui.allocate_rect(area,Sense::click_and_drag());
+    let paint = ui.painter_at(area);
+    let vis = ui.visuals().clone();
+    paint.rect_filled(area,0.0,vis.extreme_bg_color);
+    v.hover = res.hovered();
+    // a plain drag orbits too, so it works by touch
+    if res.dragged() && v.op.is_none() {
+        v.yaw += res.drag_delta().x*0.01;
+        v.pitch = (v.pitch+res.drag_delta().y*0.01).clamp(-1.5,1.5);
+    }
+    if v.hover {
+        let scroll = ctx.input(|i| i.smooth_scroll_delta().y);
+        v.zoom = (v.zoom*(1.0+scroll*0.002)).clamp(0.2,8.0);
+    }
+    let (sy,cy) = v.yaw.sin_cos();
+    let (sp,cp) = v.pitch.sin_cos();
+    let right = [cy,0.0,sy];
+    let up = [sy*sp,cp,-cy*sp];
+    let fwd = [-sy*cp,sp,cy*cp];
+    let dot = |a: V3,b: V3| a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+    let zoom = area.height()/6.0*v.zoom;
+    let mid = area.center();
+    let screen = |p: V3| mid+vec2(dot(p,right),-dot(p,up))*zoom;
+    for i in -5..=5 {
+        let t = i as f32;
+        let grid = Stroke::new(1.0,vis.weak_text_color().gamma_multiply(0.35));
+        let red = Stroke::new(1.0,egui::Color32::from_rgb(170,60,70));
+        let blue = Stroke::new(1.0,egui::Color32::from_rgb(60,90,180));
+        paint.line_segment([screen([t,-1.0,-5.0]),screen([t,-1.0,5.0])],if i==0 { blue } else { grid });
+        paint.line_segment([screen([-5.0,-1.0,t]),screen([5.0,-1.0,t])],if i==0 { red } else { grid });
+    }
+    if let Some((k,base,from)) = &v.op && let Some(p) = ctx.pointer_latest_pos() {
+        let mut m = base.clone();
+        let d = (p-*from)/zoom;
+        let lock = |a: usize| v.axis.is_none_or(|x| x==a);
+        let radius = if v.soft { v.radius } else { 0.0 };
+        if *k==Key::G {
+            let mut by = [0,1,2].map(|a| if lock(a) { right[a]*d.x-up[a]*d.y } else { 0.0 });
+            if v.snap {
+                // the selected vertex that was nearest the pointer lands on the one under it
+                let near = |q: V3,at: Pos2| screen(q).distance(at);
+                let picked = |i: &usize| base.sel.get(*i)==Some(&true);
+                let grip = (0..base.verts.len()).filter(picked).min_by(|&a,&b| near(base.verts[a],*from).total_cmp(&near(base.verts[b],*from)));
+                let target = (0..base.verts.len()).filter(|i| !picked(i)).min_by(|&a,&b| near(base.verts[a],p).total_cmp(&near(base.verts[b],p)));
+                if let (Some(g),Some(t)) = (grip,target) && near(base.verts[t],p)<16.0 {
+                    by = [0,1,2].map(|a| if lock(a) { base.verts[t][a]-base.verts[g][a] } else { 0.0 });
+                    paint.circle_stroke(screen(base.verts[t]),9.0,Stroke::new(2.0,egui::Color32::YELLOW));
+                }
+            }
+            m.grab(by,radius);
+        } else if *k==Key::R {
+            m.rotate(v.axis.map_or(fwd,|a| [0,1,2].map(|i| if i==a { 1.0 } else { 0.0 })),d.x);
+        } else {
+            let f = 1.0+d.x-d.y;
+            m.scale([0,1,2].map(|a| if lock(a) { f } else { 1.0 }),radius);
+        }
+        v.mesh = m;
+    }
+    let pts: Vec<Pos2> = v.mesh.verts.iter().map(|&p| screen(p)).collect();
+    let depth: Vec<f32> = v.mesh.verts.iter().map(|&p| dot(p,fwd)).collect();
+    let middle = |f: &Vec<usize>| f.iter().map(|&i| depth[i]).sum::<f32>()/f.len() as f32;
+    let mut faces: Vec<&Vec<usize>> = v.mesh.faces.iter().collect();
+    faces.sort_by(|a,b| middle(a).total_cmp(&middle(b)));
+    let chosen = |i: usize| v.mesh.sel.get(i)==Some(&true);
+    for f in faces {
+        let fill = if f.iter().all(|&i| chosen(i)) { vis.selection.bg_fill.gamma_multiply(0.6) } else { vis.widgets.inactive.bg_fill };
+        // triangles without feathering: thin faces can't throw spikes
+        let mut tri = egui::Mesh::default();
+        for &i in f { tri.colored_vertex(pts[i],if v.xray { fill.gamma_multiply(0.3) } else { fill }); }
+        for k in 1..f.len() as u32-1 { tri.add_triangle(0,k,k+1); }
+        paint.add(tri);
+        for k in 0..f.len() {
+            let (a,b) = (f[k],f[(k+1)%f.len()]);
+            let line = if chosen(a) && chosen(b) { Stroke::new(2.0,egui::Color32::ORANGE) } else { Stroke::new(1.0,vis.text_color()) };
+            paint.line_segment([pts[a],pts[b]],line);
+        }
+    }
+    // without x-ray only what can be seen is shown and picked
+    let cheap = v.mesh.verts.len()*v.mesh.faces.len()<2_000_000;
+    let seen: Vec<bool> = (0..pts.len()).map(|i| v.xray || !cheap || !hidden(&v.mesh,&pts,&depth,i)).collect();
+    if v.mode==1 {
+        for (i,p) in pts.iter().enumerate().filter(|p| seen[p.0]) {
+            paint.circle_filled(*p,if chosen(i) {5.0} else {3.0},if chosen(i) {egui::Color32::ORANGE} else {vis.text_color()});
+        }
+    }
+    let edges: Vec<(usize,usize)> = v.mesh.faces.iter().flat_map(|f| (0..f.len()).map(|k| (f[k],f[(k+1)%f.len()]))).collect();
+    let edge_at = |at: Pos2| edges.iter().copied().filter(|&(a,b)| seen[a] && seen[b])
+        .map(|(a,b)| (to_segment(at,pts[a],pts[b]),a,b)).min_by(|a,b| a.0.total_cmp(&b.0)).filter(|e| e.0<20.0).map(|e| (e.1,e.2));
+    if v.cutting && let Some((a,b)) = res.hover_pos().and_then(edge_at) {
+        let ring = v.mesh.edge_ring(a,b);
+        let half = |e: (usize,usize)| pts[e.0]+(pts[e.1]-pts[e.0])*0.5;
+        for f in &v.mesh.faces {
+            let cut: Vec<Pos2> = (0..f.len()).map(|k| (f[k],f[(k+1)%f.len()])).filter(|&(p,q)| ring.contains(&(p.min(q),p.max(q)))).map(half).collect();
+            if f.len()==4 && cut.len()==2 { paint.line_segment([cut[0],cut[1]],Stroke::new(2.0,egui::Color32::YELLOW)); }
+        }
+    }
+    let mut picked = None;
+    if res.clicked() && v.op.take().is_none() && let Some(at) = res.interact_pointer_pos() {
+        picked = Some((at,ctx.input(|i| (i.modifiers.shift,i.modifiers.alt))));
+    }
+    if let Some((at,(shift,alt))) = picked {
+        let hit_edge = edge_at(at);
+        if v.cutting {
+            if let Some((a,b)) = hit_edge {
+                v.mark();
+                v.mesh.loop_cut(a,b);
+                v.cutting = false;
+            }
+        } else {
+            let group: Vec<usize> = if alt || v.looping {
+                hit_edge.map_or(Vec::new(),|(a,b)| v.mesh.edge_loop(a,b).into_iter().flat_map(|e| [e.0,e.1]).collect())
+            } else {
+                match v.mode {
+                    2 => hit_edge.map_or(Vec::new(),|(a,b)| vec![a,b]),
+                    3 => v.mesh.faces.iter().filter(|f| v.xray || f.iter().all(|&i| seen[i]))
+                        .map(|f| (f.iter().fold(vec2(0.0,0.0),|s,&i| s+pts[i].to_vec2())/f.len() as f32,f))
+                        .min_by(|a,b| a.0.to_pos2().distance(at).total_cmp(&b.0.to_pos2().distance(at)))
+                        .map_or(Vec::new(),|f| f.1.clone()),
+                    _ => (0..pts.len()).filter(|&i| seen[i] && pts[i].distance(at)<20.0)
+                        .min_by(|&a,&b| pts[a].distance(at).total_cmp(&pts[b].distance(at))).into_iter().collect(),
+                }
+            };
+            if !shift { v.mesh.sel.fill(false); }
+            let on = !shift || !group.iter().all(|&i| v.mesh.sel.get(i)==Some(&true));
+            for i in group {
+                if let Some(s) = v.mesh.sel.get_mut(i) { *s = on; }
+            }
+        }
+    }
+    egui::Area::new(Id::new("mesh_tools")).order(egui::Order::Foreground).fixed_pos(area.min+vec2(8.0,8.0)).show(&ctx,|ui| {
+        egui::Frame::popup(ui.style()).show(ui,|ui| {
+            ui.set_max_width((area.width()-40.0).max(200.0));
+            ui.horizontal_wrapped(|ui| toolbar(app,ui,&mut v));
+        });
+    });
+    save(&ctx,v);
+    true
+}
+
 pub fn show(app: &mut crate::app::App,ctx: &Context) {
     let mut v = load(ctx);
-    if !v.open { return; }
-    let mut open = true;
-    egui::Window::new("3D mesh").open(&mut open).default_size([480.0,420.0]).show(ctx,|ui| {
-        ui.horizontal(|ui| {
-            for (label,make) in [("Cube",Mesh::cube as fn() -> Mesh),("Sphere",Mesh::sphere),("Cone",Mesh::cone),("Cylinder",Mesh::cylinder)] {
-                if ui.button(label).clicked() {
-                    v.mark();
-                    v.mesh = make();
-                    v.op = None;
-                }
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            if ui.button("Import OBJ").clicked() && let Some(path) = rfd::FileDialog::new().add_filter("OBJ",&["obj"]).pick_file() {
-                let small = std::fs::metadata(&path).is_ok_and(|m| m.len()<8_000_000);
-                if small && let Ok(text) = std::fs::read_to_string(&path) && let Some(m) = Mesh::from_obj(&text) {
-                    v.mark();
-                    v.mesh = m;
-                    v.op = None;
-                    v.name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("Mesh").to_string();
-                    let texture = obj_texture(&path,&text).map(|d| anicraft_engine::doc::base64_encode(&d));
-                    app.run("library.import_obj",serde_json::json!({"name": v.name, "obj": text, "texture": texture}));
-                }
-            }
-            ui.checkbox(&mut v.scene,"Scene");
-            ui.checkbox(&mut v.soft,"Proportional (O)");
-            ui.add(egui::Slider::new(&mut v.radius,0.1..=8.0).text("size"));
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.add(egui::Slider::new(&mut v.bevel,0.01..=1.0).text("bevel"));
-            if ui.button("Bevel edges (Ctrl+B)").clicked() {
-                v.mark();
-                v.mesh.bevel_edges(v.bevel);
-            }
-            if ui.button("Bevel verts (Ctrl+Shift+B)").clicked() {
-                v.mark();
-                v.mesh.bevel_verts(v.bevel);
-            }
-        });
-        ui.label("1/2/3 vert/edge/face, A all, G move, R rotate, S scale, E extrude, B bevel face, Del, Ctrl+Z, X/Y/Z axis, M mirror, Ctrl +/- more/less, right-drag orbit");
-        ui.horizontal_wrapped(|ui| {
-            ui.text_edit_singleline(&mut v.name);
-            if ui.button("Save to document").clicked() {
-                app.run("library.save_mesh",serde_json::json!({"name": v.name, "mesh": v.mesh}));
-            }
-            if ui.button("Save as meshD").clicked() {
-                let obj = anicraft_mesh3d::scene::Obj{name: v.name.clone(), mesh: v.mesh.clone(), ..Default::default()};
-                let scene = anicraft_mesh3d::scene::Scene{objs: vec![obj], ..Default::default()};
-                app.run("library.save_3d",serde_json::json!({"name": v.name, "flat": true, "scene": scene}));
-            }
-            if ui.button("Save scene as threeD").clicked() {
-                app.run("library.save_3d",serde_json::json!({"name": v.name, "flat": false, "scene": app.s.doc.library_tree.scene}));
-            }
-            for (name,m) in &app.s.doc.library_tree.meshes {
-                if ui.button(name).clicked() && let Some(m) = m.clone().checked() {
-                    v.mesh = m;
-                    v.name = name.clone();
-                    v.op = None;
-                }
-            }
-        });
-        let size = ui.available_size().max(vec2(320.0,260.0));
-        let (res,paint) = ui.allocate_painter(size,Sense::click_and_drag());
-        v.hover = res.hovered();
-        if res.dragged_by(egui::PointerButton::Secondary) && v.op.is_none() {
-            v.yaw += res.drag_delta().x*0.01;
-            v.pitch = (v.pitch+res.drag_delta().y*0.01).clamp(-1.5,1.5);
-        }
-        let (sy,cy) = v.yaw.sin_cos();
-        let (sp,cp) = v.pitch.sin_cos();
-        let right = [cy,0.0,sy];
-        let up = [sy*sp,cp,-cy*sp];
-        let fwd = [-sy*cp,sp,cy*cp];
-        let dot = |a: V3,b: V3| a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-        let zoom = res.rect.height()/6.0;
-        let mid = res.rect.center();
-        if let Some((k,base,from)) = &v.op && let Some(p) = ctx.pointer_latest_pos() {
-            let mut m = base.clone();
-            let d = (p-*from)/zoom;
-            let lock = |a: usize| v.axis.is_none_or(|x| x==a);
-            let radius = if v.soft { v.radius } else { 0.0 };
-            if *k==Key::G {
-                m.grab([0,1,2].map(|a| if lock(a) { right[a]*d.x-up[a]*d.y } else { 0.0 }),radius);
-            } else if *k==Key::R {
-                m.rotate(v.axis.map_or(fwd,|a| [0,1,2].map(|i| if i==a { 1.0 } else { 0.0 })),d.x);
-            } else {
-                let f = 1.0+d.x-d.y;
-                m.scale([0,1,2].map(|a| if lock(a) { f } else { 1.0 }),radius);
-            }
-            v.mesh = m;
-        }
-        let pts: Vec<Pos2> = v.mesh.verts.iter().map(|&p| mid+vec2(dot(p,right),-dot(p,up))*zoom).collect();
-        let depth = |f: &Vec<usize>| f.iter().map(|&i| dot(v.mesh.verts[i],fwd)).sum::<f32>()/f.len() as f32;
-        let mut faces: Vec<&Vec<usize>> = v.mesh.faces.iter().collect();
-        faces.sort_by(|a,b| depth(a).total_cmp(&depth(b)));
-        let vis = ui.visuals();
-        let line = Stroke::new(1.0,vis.text_color());
-        for f in faces {
-            paint.add(Shape::convex_polygon(f.iter().map(|&i| pts[i]).collect(),vis.widgets.inactive.bg_fill,line));
-        }
-        for (p,&s) in pts.iter().zip(&v.mesh.sel) {
-            paint.circle_filled(*p,if s {5.0} else {3.0},if s {vis.selection.bg_fill} else {vis.text_color()});
-        }
-        if res.clicked() && v.op.take().is_none() && let Some(at) = res.interact_pointer_pos() {
-            if !ui.input(|i| i.modifiers.shift) { v.mesh.sel.fill(false); }
-            let groups: Vec<Vec<usize>> = match v.mode {
-                2 => v.mesh.faces.iter().flat_map(|f| (0..f.len()).map(|k| vec![f[k],f[(k+1)%f.len()]])).collect(),
-                3 => v.mesh.faces.clone(),
-                _ => (0..pts.len()).map(|i| vec![i]).collect(),
-            };
-            let dist = |g: &Vec<usize>| (g.iter().fold(vec2(0.0,0.0),|s,&i| s+pts[i].to_vec2())/g.len() as f32).to_pos2().distance(at);
-            if let Some(g) = groups.iter().min_by(|a,b| dist(a).total_cmp(&dist(b))) && dist(g)<20.0 {
-                let on = !g.iter().all(|&i| v.mesh.sel[i]);
-                g.iter().for_each(|&i| v.mesh.sel[i] = on);
-            }
-        }
-    });
-    v.open = open;
-    if v.scene { crate::scene3d_ui::show(app,ctx,&v.mesh,&mut v.scene); }
-    save(ctx,v);
+    if v.open && v.scene {
+        crate::scene3d_ui::show(app,ctx,&v.mesh,&mut v.scene);
+        save(ctx,v);
+    }
 }

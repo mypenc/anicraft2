@@ -244,7 +244,7 @@ fn save_3d(s: &mut Session, p: &Value) -> Result<Value> {
     let (id, name) = match old {
         Some(id) => (id, wanted),
         None => {
-            let name = s.doc.check_name(None, &wanted, None).map_err(|e| EngineError::Param(e.to_string()))?;
+            let name = s.doc.check_name(None, &wanted, None).unwrap_or_else(|_| s.doc.numbered_name(None, &wanted, 2));
             let id = SymbolId(s.doc.alloc_id());
             let layer = Layer::new(LayerId(s.doc.alloc_id()), "Layer 1");
             s.doc.library.push(Arc::new(Symbol { id, name: name.clone(), kind: SymbolKind::Graphic, linkage: None, scale_grid_kept: None, scale_grid: None, timeline: Timeline { layers: vec![Arc::new(layer)] } }));

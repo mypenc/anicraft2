@@ -394,6 +394,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     #[cfg(test)]
     { app.stage_cache.filtered_array.presented = None; }
     // View › Rulers along the top and the left (ADR 0076); the stage view in what is left.
+    if crate::mesh3d_ui::viewport(app, ui) { return; }
     let (canvas, bars) = crate::rulers::layout(app, ui.max_rect());
     let now = ui.input(|i| i.time);
     crate::camera_tool::on_tool_change(app);
