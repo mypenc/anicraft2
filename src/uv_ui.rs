@@ -62,6 +62,7 @@ pub fn overlay(app: &mut crate::app::App,ctx: &Context,origin: Pos2,zoom: f32,ca
         st.target = targets.iter().find(|x| x.3).or(targets.first()).map(|x| (x.0,x.1));
         st.pending = None;
     }
+    if crate::mesh3d_ui::DEMO.load(std::sync::atomic::Ordering::Relaxed)==2 { st.on = true; }
     let mut apply = false;
     egui::Area::new(Id::new("uv_bar")).order(Order::Foreground).fixed_pos(canvas.min+vec2(8.0,8.0)).show(ctx,|ui| {
         egui::Frame::popup(ui.style()).show(ui,|ui| {

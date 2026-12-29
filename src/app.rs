@@ -2789,6 +2789,7 @@ impl App {
                     _ => {}
                 }
             }
+            Some(which @ ("mesh3d" | "meshstage" | "uv3d")) => crate::mesh3d_ui::demo(self, which),
             Some("symboledit") => {
                 // A symbol open for editing in place (ADR 0045): a raw drawing inside it, merged
                 // with a line drawn across it there, its connected points showing under the

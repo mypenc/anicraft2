@@ -36,9 +36,52 @@ fn hit(ctx: &Context,m: Modifiers,k: Key) -> bool {
     ctx.input_mut(|i| i.consume_key(m,k))
 }
 
+/// Set by `--open mesh3d|uv3d` (screenshot runs): the window to show at start.
+pub static DEMO: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Sample 3D work for screenshot runs.
+pub fn demo(app: &mut crate::app::App,which: &str) {
+    use anicraft_mesh3d::scene::{Obj,Scene};
+    use serde_json::json;
+    if which=="mesh3d" {
+        DEMO.store(1,std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
+    let mut cube = Mesh::cube();
+    cube.sel.fill(true);
+    cube.bevel_edges(0.25);
+    let mut save = |app: &mut crate::app::App,name: &str,mesh: Mesh,color: [u8;3]| {
+        let obj = Obj{name: name.into(), mesh, color: Some(color), ink: Some(2.5), ..Default::default()};
+        let scene = Scene{objs: vec![obj], ..Default::default()};
+        app.run("library.save_3d",json!({"name": name, "flat": true, "scene": scene})).and_then(|v| v["symbol"].as_u64())
+    };
+    if which=="meshstage" {
+        let a = save(app,"Bevel box",cube,[242,158,77]);
+        let b = save(app,"Ball",Mesh::sphere(),[90,190,230]);
+        let c = save(app,"Cone",Mesh::cone(),[150,210,110]);
+        for (id,x) in [(b,300),(c,980),(a,640)] {
+            if let Some(id) = id { app.run("library.place",json!({"symbol": id, "x": x, "y": 360})); }
+        }
+    } else {
+        DEMO.store(2,std::sync::atomic::Ordering::Relaxed);
+        let id = save(app,"Crate",Mesh::cube(),[240,240,240]);
+        let skin = app.run("library.new_symbol",json!({"name": "Skin"})).and_then(|v| v["symbol"].as_u64());
+        for (x,y,w,h,fill) in [(0,0,256,256,"#f2c14e"),(24,24,208,208,"#e8553b"),(96,96,64,64,"#1b2a4a")] {
+            app.run("draw.rect",json!({"x": x, "y": y, "w": w, "h": h, "fill": fill, "object": false}));
+        }
+        app.run("edit.deselect",json!({}));
+        if let (Some(id),Some(skin)) = (id,skin) { app.run("library.set_material",json!({"symbol": id, "tex": {"Graphic": skin}})); }
+    }
+}
+
 // runs before app shortcuts so the hovered viewport wins
 pub fn keys(ctx: &Context) {
     let mut v = load(ctx);
+    if DEMO.compare_exchange(1,0,std::sync::atomic::Ordering::Relaxed,std::sync::atomic::Ordering::Relaxed).is_ok() {
+        v.open = true;
+        v.mesh.sel.fill(true);
+        v.mesh.bevel_edges(0.25);
+    }
     if hit(ctx,Modifiers::COMMAND|Modifiers::ALT,Key::Num3) { v.open = !v.open; }
     if v.open && (v.hover || v.op.is_some()) && !ctx.egui_wants_keyboard_input() {
         if hit(ctx,Modifiers::COMMAND,Key::Plus) || hit(ctx,Modifiers::COMMAND,Key::Equals) { v.mesh.grow(); }

@@ -4,7 +4,7 @@ on:
     branches: [feat/mesh3d]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -28,6 +28,22 @@ jobs:
             echo "::error::${msg//$'\n'/%0A}"
             exit 1
           }
+      - name: screenshots
+        if: contains(github.event.head_commit.message, '[shots]')
+        env:
+          TOKEN: ${{ github.token }}
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          sudo apt-get install -y xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0
+          mkdir shots
+          for s in mesh3d meshstage uv3d; do
+            timeout 300 xvfb-run -a -s "-screen 0 1920x1200x24" target/debug/anicraft --renderer gl --lang en --open $s --screenshot "$PWD/shots/$s.png" 2>&1 | tail -20 > log.txt || echo "::warning::$s: $(tail -5 log.txt | tr '\n' ' ')"
+          done
+          cd shots
+          git init -q -b shots
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "screenshots of ${GITHUB_SHA::8}"
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" shots
       - uses: actions/upload-artifact@v4
         with:
           name: anicraft-linux
