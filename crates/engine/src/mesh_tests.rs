@@ -39,3 +39,16 @@ fn mesh_texture_swaps_to_a_graphic() {
     assert!(dl.items.iter().all(|i| i.image.is_none()));
     assert!(dl.items.iter().any(|i| i.masks.is_some()));
 }
+
+#[test]
+fn glb_and_obj_round_trip() {
+    let cube = anicraft_mesh3d::Mesh::cube();
+    assert_eq!(anicraft_mesh3d::Mesh::from_obj(&cube.to_obj()).unwrap().faces.len(), 6);
+    let glb = crate::mesh_io::write_glb("Cube", &cube).unwrap();
+    let mut s = Session::default();
+    let p = json!({"name": "Back", "format": "glb", "data": anicraft_doc::base64_encode(&glb)});
+    let made = s.execute("library.import_model", &p).unwrap();
+    let item = &s.doc.library_tree.items3d[&made["symbol"].as_u64().unwrap()];
+    assert!(item.flat && !item.scene.objs[0].mesh.faces.is_empty());
+    assert!(s.execute("library.import_model", &json!({"name": "x", "format": "fbx", "data": "AAAA"})).is_err());
+}

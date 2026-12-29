@@ -264,16 +264,50 @@ fn hidden(mesh: &Mesh,pts: &[Pos2],depth: &[f32],v: usize) -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn import(app: &mut crate::app::App,v: &mut View) {
-    let Some(path) = rfd::FileDialog::new().add_filter("OBJ",&["obj"]).pick_file() else { return };
-    let small = std::fs::metadata(&path).is_ok_and(|m| m.len()<8_000_000);
-    if small && let Ok(text) = std::fs::read_to_string(&path) && let Some(m) = Mesh::from_obj(&text) {
-        v.mark();
-        v.mesh = m;
-        v.op = None;
-        v.name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("Mesh").to_string();
+    let Some(path) = rfd::FileDialog::new().add_filter("3D model",&["obj","gltf","glb","fbx"]).pick_file() else { return };
+    if !std::fs::metadata(&path).is_ok_and(|m| m.len()<32_000_000) { return; }
+    let format = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("Mesh").to_string();
+    let made = if format=="obj" {
+        let Ok(text) = std::fs::read_to_string(&path) else { return };
         let texture = obj_texture(&path,&text).map(|d| anicraft_engine::doc::base64_encode(&d));
-        app.run("library.import_obj",serde_json::json!({"name": v.name, "obj": text, "texture": texture}));
+        app.run("library.import_obj",serde_json::json!({"name": name, "obj": text, "texture": texture}))
+    } else {
+        let Ok(data) = std::fs::read(&path) else { return };
+        // images and buffers lying beside the model
+        let mut files = serde_json::Map::new();
+        let mut total = 0;
+        for f in path.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().take(2_000) {
+            let file = f.file_name().to_string_lossy().into_owned();
+            let kind = file.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+            if !["bin","png","jpg","jpeg","bmp","webp"].contains(&kind.as_str()) { continue; }
+            let size = f.metadata().map_or(u64::MAX,|m| m.len());
+            // only what the model names
+            if size<16_000_000 && total+size<64_000_000 && data.windows(file.len()).any(|w| w==file.as_bytes()) && let Ok(bytes) = std::fs::read(f.path()) {
+                total += size;
+                files.insert(file,anicraft_engine::doc::base64_encode(&bytes).into());
+            }
+        }
+        app.run("library.import_model",serde_json::json!({"name": name, "format": format, "data": anicraft_engine::doc::base64_encode(&data), "files": files}))
+    };
+    let item = made.and_then(|m| m["symbol"].as_u64()).and_then(|id| app.s.doc.library_tree.items3d.get(&id));
+    if let Some(mesh) = item.and_then(|i| i.scene.objs.first()).map(|o| o.mesh.clone()).and_then(Mesh::checked) {
+        v.mark();
+        v.mesh = mesh;
+        v.name = name;
+        v.op = None;
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn export(v: &View) {
+    let Some(path) = rfd::FileDialog::new().add_filter("glTF binary",&["glb"]).add_filter("Wavefront OBJ",&["obj"]).set_file_name(format!("{}.glb",v.name)).save_file() else { return };
+    let data = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("obj")) {
+        Some(v.mesh.to_obj().into_bytes())
+    } else {
+        anicraft_engine::mesh_io::write_glb(&v.name,&v.mesh).ok()
+    };
+    if let Some(data) = data && let Err(e) = std::fs::write(&path,data) { eprintln!("export failed: {e}"); }
 }
 
 fn toolbar(app: &mut crate::app::App,ui: &mut egui::Ui,v: &mut View) {
@@ -302,7 +336,9 @@ fn toolbar(app: &mut crate::app::App,ui: &mut egui::Ui,v: &mut View) {
     if tool(ui,Glyph::Undo,false,"Undo (Ctrl+Z)") && let Some(m) = v.hist.pop() { v.mesh = m; v.op = None; }
     ui.separator();
     #[cfg(not(target_arch = "wasm32"))]
-    if tool(ui,Glyph::Import,false,"Import OBJ") { import(app,v); }
+    if tool(ui,Glyph::Import,false,"Import OBJ, glTF or FBX") { import(app,v); }
+    #[cfg(not(target_arch = "wasm32"))]
+    if tool(ui,Glyph::Export,false,"Export as glTF or OBJ") { export(v); }
     ui.add(egui::TextEdit::singleline(&mut v.name).desired_width(90.0));
     if tool(ui,Glyph::Save,false,"Save as meshD") {
         let obj = anicraft_mesh3d::scene::Obj{name: v.name.clone(), mesh: v.mesh.clone(), ..Default::default()};

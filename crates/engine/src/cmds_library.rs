@@ -31,6 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
         c("library.save_3d", "Save 3D Item", "", None, "{name, flat: true for meshD | false for threeD, scene: {objs, cam}} → {symbol, name}: saves a 3D library item, replacing the 3D item of that name", true, save_3d),
         c("library.import_obj", "Import OBJ as meshD", "", None, "{name, obj: OBJ text, texture?: base64 image} → {symbol, name, bitmap?}: a meshD item; the texture becomes a library bitmap", true, import_obj),
         c("library.set_material", "Set meshD Material", "", None, "{symbol, object?: index (default 0), tex: {Bitmap: id} | {Graphic: id} | null, color?: [r, g, b], glow?: toon emission strength (no lights or shadows), ink?: outline width, 0 for none}", true, set_material),
+        c("library.import_model", "Import glTF or FBX", "", None, "{name, format: glb | gltf | fbx, data: base64, files?: {file name: base64}} → {symbol, name, bitmaps}: a meshD (one part) or threeD item; textures become library bitmaps", true, import_model),
         c("library.set_uvs", "Edit meshD UVs", "", None, "{symbol, object?: index (default 0), uvs: per face, per corner [u, v]}", true, set_uvs),
         c("library.set_scene", "Edit 3D Scene", "", None, "{scene: {objs, cam}} replaces the document's 3D scene", true, set_scene),
         c("library.rename", "Rename", "", None, "{symbol | bitmap | sound | folder: id, name} renames a Library item or folder; the name must be free in its folder (case aside) and can't hold “/”", true, rename),
@@ -321,6 +322,39 @@ fn set_uvs(s: &mut Session, p: &Value) -> Result<Value> {
     mesh.uvs = uvs;
     obj.mesh = mesh.checked().ok_or_else(|| EngineError::Param("uvs don't fit the mesh".into()))?;
     Ok(json!({}))
+}
+
+fn import_model(s: &mut Session, p: &Value) -> Result<Value> {
+    let wanted = str_req(p, "name")?.to_string();
+    let decode = |v: &str| anicraft_doc::base64_decode(v).ok_or_else(|| EngineError::Param("data isn't base64".into()));
+    let data = decode(str_req(p, "data")?)?;
+    let mut files = std::collections::BTreeMap::new();
+    for (name, v) in p.get("files").and_then(Value::as_object).into_iter().flatten() {
+        files.insert(name.clone(), decode(v.as_str().unwrap_or_default())?);
+    }
+    let (parts, images) = crate::mesh_io::read(&data, str_req(p, "format")?, &files)?;
+    let mut bitmaps = std::collections::BTreeMap::new();
+    let mut objs = Vec::new();
+    for part in parts {
+        let mut tex = None;
+        if let Some(i) = part.texture {
+            if !bitmaps.contains_key(&i)
+                && let Some(Some(image)) = images.get(i)
+                && let Ok(id) = add_texture(s, &wanted, image.clone())
+            {
+                bitmaps.insert(i, id);
+            }
+            tex = bitmaps.get(&i).map(|&id| anicraft_mesh3d::scene::Tex::Bitmap(id));
+        }
+        let color = if tex.is_some() { [255; 3] } else { part.color };
+        objs.push(anicraft_mesh3d::scene::Obj { name: part.name, mesh: part.mesh, color: Some(color), tex, ..Default::default() });
+    }
+    let flat = objs.len() == 1;
+    let scene = anicraft_mesh3d::scene::Scene { objs, ..Default::default() };
+    let name = s.doc.check_name(None, &wanted, None).unwrap_or_else(|_| s.doc.numbered_name(None, &wanted, 2));
+    let mut out = save_3d(s, &json!({"name": name, "flat": flat, "scene": scene}))?;
+    out["bitmaps"] = json!(bitmaps.len());
+    Ok(out)
 }
 
 fn save_mesh(s: &mut Session, p: &Value) -> Result<Value> {

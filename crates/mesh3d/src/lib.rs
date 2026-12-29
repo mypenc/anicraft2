@@ -83,6 +83,20 @@ impl Mesh {
         if !vt.is_empty() { m.uvs = uvs; }
         m.checked()
     }
+    pub fn to_obj(&self) -> String {
+        use std::fmt::Write;
+        let mut out = String::new();
+        for v in &self.verts { let _ = writeln!(out,"v {} {} {}",v[0],v[1],v[2]); }
+        let mut at = 1;
+        for (i,f) in self.faces.iter().enumerate() {
+            for uv in self.face_uv(i) { let _ = writeln!(out,"vt {} {}",uv[0],1.0-uv[1]); }
+            out.push('f');
+            for (k,v) in f.iter().enumerate() { let _ = write!(out," {}/{}",v+1,at+k); }
+            out.push('\n');
+            at += f.len();
+        }
+        out
+    }
     // stored coordinates when they fit the face, else a flat projection along its main axis
     pub fn face_uv(&self,i: usize) -> Vec<[f32;2]> {
         let Some(f) = self.faces.get(i) else { return Vec::new() };

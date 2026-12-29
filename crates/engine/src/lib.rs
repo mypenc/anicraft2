@@ -24,6 +24,7 @@ pub mod cmds_wand;
 pub mod cmds_drop;
 pub mod cmds_erase;
 mod cmds_file;
+pub mod mesh_io;
 pub use cmds_file::render_png;
 mod cmds_frames;
 mod cmds_group;
