@@ -235,13 +235,13 @@ pub fn material_rows(app: &mut crate::app::App,ui: &mut egui::Ui,symbol: u64) {
     let segment = |k: &anicraft_mesh3d::scene::Keys| k.range(..=at).next_back().map(|(_,p)| p.ease);
     let camera_ease = segment(&item.scene.cam);
     let eases: Vec<_> = item.scene.objs.iter().map(|o| segment(&o.keys)).collect();
+    let speakers: Vec<_> = item.scene.objs.iter().enumerate().filter(|o| o.1.sound.is_some()).map(|(i,o)| (i,o.name.clone(),o.volume.unwrap_or(1.0),o.looping)).collect();
     pose_rows(app,ui,symbol,None,"Camera",camera);
     if let Some(ease) = camera_ease { ease_row(app,ui,symbol,None,ease); }
     for (i,pose) in poses.into_iter().enumerate() {
         pose_rows(app,ui,symbol,Some(i),objs.get(i).map_or("",|o| o.0.as_str()),pose);
         if let Some(Some(ease)) = eases.get(i) { ease_row(app,ui,symbol,Some(i),*ease); }
     }
-    let speakers: Vec<_> = item.scene.objs.iter().enumerate().filter(|o| o.1.sound.is_some()).map(|(i,o)| (i,o.name.clone(),o.volume.unwrap_or(1.0),o.looping)).collect();
     for (i,name,mut volume,mut looping) in speakers {
         ui.push_id(("speaker",i),|ui| {
             ui.horizontal_wrapped(|ui| {

@@ -88,8 +88,7 @@ pub(crate) fn voices(doc: &Document, rate: u32) -> Vec<Voice> {
                         let points = stretch
                             .iter()
                             .enumerate()
-                            .map(|(n, (frame, since, xf, first, mode))| {
-                                let _ = frame;
+                            .map(|(n, (_, since, xf, first, mode))| {
                                 let local = mode.local_frame(*since, *first, len);
                                 let (left, right) = ears(doc, item, obj, local, xf);
                                 EnvPoint { at: frame_start(n as u64, fps, rate), left, right }
