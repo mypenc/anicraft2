@@ -23,6 +23,114 @@ impl Mesh {
         self.sel = vec![false;n];
         Some(self)
     }
+    fn new(verts: Vec<V3>,faces: Vec<Vec<usize>>) -> Self {
+        let sel = vec![false;verts.len()];
+        Self{verts,faces,sel}
+    }
+    // rings of (radius,height) joined into quads around Y
+    fn lathe(rings: &[(f32,f32)]) -> Self {
+        let n = 16;
+        let verts = rings.iter().flat_map(|&(r,y)| (0..n).map(move |i| {
+            let (s,c) = (i as f32/n as f32*std::f32::consts::TAU).sin_cos();
+            [c*r,y,s*r]
+        })).collect();
+        let faces = (1..rings.len()).flat_map(|j| (0..n).map(move |i| {
+            let (a,b) = ((j-1)*n,j*n);
+            vec![a+i,a+(i+1)%n,b+(i+1)%n,b+i]
+        })).collect();
+        Self::new(verts,faces)
+    }
+    pub fn sphere() -> Self {
+        Self::lathe(&(0..=8).map(|j| (j as f32/8.0*std::f32::consts::PI).sin_cos()).map(|(s,c)| (s.max(0.001),-c)).collect::<Vec<_>>())
+    }
+    pub fn cone() -> Self { Self::lathe(&[(0.001,-1.0),(1.0,-1.0),(0.001,1.0)]) }
+    pub fn cylinder() -> Self { Self::lathe(&[(0.001,-1.0),(1.0,-1.0),(1.0,1.0),(0.001,1.0)]) }
+    pub fn from_obj(text: &str) -> Option<Self> {
+        let (mut verts,mut faces) = (Vec::new(),Vec::new());
+        for line in text.lines() {
+            let mut w = line.split_whitespace();
+            match w.next() {
+                Some("v") => {
+                    let c: Vec<f32> = w.take(3).filter_map(|x| x.parse().ok()).collect();
+                    verts.push(<V3>::try_from(c).ok()?);
+                }
+                Some("f") => faces.push(w.map(|x| x.split('/').next()?.parse::<usize>().ok()?.checked_sub(1)).collect::<Option<Vec<_>>>()?),
+                _ => {}
+            }
+        }
+        Self::new(verts,faces).checked()
+    }
+    fn full(&self,f: &[usize]) -> bool { f.iter().all(|&i| self.sel[i]) }
+    // pulls the fully selected faces out by dist along their average normal
+    pub fn extrude(&mut self,dist: f32) {
+        let picked: Vec<usize> = (0..self.faces.len()).filter(|&i| self.full(&self.faces[i])).collect();
+        if picked.is_empty() { return; }
+        let mut nrm = [0.0f32;3];
+        let mut edges = Vec::new();
+        for &fi in &picked {
+            let f = &self.faces[fi];
+            for k in 0..f.len() {
+                let (a,b) = (f[k],f[(k+1)%f.len()]);
+                edges.push((a,b));
+                let (p,q) = (self.verts[a],self.verts[b]);
+                for x in 0..3 {
+                    let (y,z) = ((x+1)%3,(x+2)%3);
+                    nrm[x] += (p[y]-q[y])*(p[z]+q[z]);
+                }
+            }
+        }
+        let len = nrm.iter().map(|c| c*c).sum::<f32>().sqrt().max(1e-6);
+        let mut map = std::collections::BTreeMap::new();
+        for &(a,_) in &edges {
+            map.entry(a).or_insert_with(|| {
+                let v = self.verts[a];
+                self.verts.push([0,1,2].map(|x| v[x]+nrm[x]/len*dist));
+                self.sel.push(true);
+                self.verts.len()-1
+            });
+        }
+        for &fi in &picked {
+            for i in &mut self.faces[fi] { *i = map.get(i).copied().unwrap_or(*i); }
+        }
+        for &(a,b) in edges.iter().filter(|&&(a,b)| !edges.contains(&(b,a))) {
+            if let (Some(&c),Some(&d)) = (map.get(&a),map.get(&b)) { self.faces.push(vec![a,b,d,c]); }
+        }
+        map.keys().for_each(|&i| self.sel[i]=false);
+    }
+    // removes fully selected faces and any vert left unused
+    pub fn delete(&mut self) {
+        let sel = self.sel.clone();
+        self.faces.retain(|f| !f.iter().all(|&i| sel[i]));
+        let mut map = vec![None;self.verts.len()];
+        let mut verts = Vec::new();
+        for f in &mut self.faces {
+            for i in f {
+                *i = *map[*i].get_or_insert_with(|| {
+                    verts.push(self.verts[*i]);
+                    verts.len()-1
+                });
+            }
+        }
+        *self = Self::new(verts,std::mem::take(&mut self.faces));
+    }
+    pub fn rotate(&mut self,axis: V3,angle: f32) {
+        let n = self.sel.iter().filter(|s| **s).count();
+        if n==0 { return; }
+        let mut mid = [0.0;3];
+        for (v,_) in self.verts.iter().zip(&self.sel).filter(|p| *p.1) {
+            for a in 0..3 { mid[a] += v[a]/n as f32; }
+        }
+        let (s,c) = angle.sin_cos();
+        let k = axis;
+        for (v,_) in self.verts.iter_mut().zip(&self.sel).filter(|p| *p.1) {
+            let p = [0,1,2].map(|a| v[a]-mid[a]);
+            let d: f32 = (0..3).map(|a| k[a]*p[a]).sum();
+            *v = [0,1,2].map(|a| {
+                let (y,z) = ((a+1)%3,(a+2)%3);
+                mid[a]+p[a]*c+(k[y]*p[z]-k[z]*p[y])*s+k[a]*d*(1.0-c)
+            });
+        }
+    }
     pub fn select(&mut self,ids: &[usize]) {
         for &i in ids {
             if let Some(s) = self.sel.get_mut(i) { *s=true; }
@@ -91,7 +199,7 @@ impl Mesh {
 }
 
 #[cfg(test)]
-mod tests {
+mod mesh_tests {
     use super::*;
 
     #[test]
@@ -111,6 +219,17 @@ mod tests {
         assert_eq!(m.verts[0][2],-2.0);
         assert!(m.verts[1][2]< -1.0);
         assert_eq!(m.verts[7][2],1.0);
+    }
+    #[test]
+    fn extrude_delete_obj() {
+        let mut m = Mesh::cube();
+        m.select(&[0,4,6,2]);
+        m.extrude(1.0);
+        assert_eq!((m.verts.len(),m.faces.len()),(12,10));
+        m.delete();
+        assert_eq!(m.faces.len(),9);
+        assert!(Mesh::from_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3").is_some());
+        assert!(Mesh::from_obj("f 0 1 2").is_none());
     }
     #[test]
     fn mirror_copies() {

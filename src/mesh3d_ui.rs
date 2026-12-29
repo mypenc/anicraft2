@@ -13,10 +13,19 @@ struct View {
     op: Option<(Key,Mesh,Pos2)>, //modal G or S
     axis: Option<usize>,
     name: String,
+    mode: u8, //1 vert, 2 edge, 3 face
+    hist: Vec<Mesh>,
+}
+
+impl View {
+    fn mark(&mut self) {
+        if self.hist.len()>=50 { self.hist.remove(0); }
+        self.hist.push(self.mesh.clone());
+    }
 }
 
 fn load(ctx: &Context) -> View {
-    ctx.data_mut(|d| d.get_temp(Id::new("mesh3d"))).unwrap_or_else(|| View{open: false, hover: false, mesh: Mesh::cube(), yaw: 0.6, pitch: 0.5, soft: false, radius: 2.0, op: None, axis: None, name: "Mesh".into()})
+    ctx.data_mut(|d| d.get_temp(Id::new("mesh3d"))).unwrap_or_else(|| View{open: false, hover: false, mesh: Mesh::cube(), yaw: 0.6, pitch: 0.5, soft: false, radius: 2.0, op: None, axis: None, name: "Mesh".into(), mode: 1, hist: Vec::new()})
 }
 fn save(ctx: &Context,v: View) {
     ctx.data_mut(|d| d.insert_temp(Id::new("mesh3d"),v));
@@ -33,8 +42,23 @@ pub fn keys(ctx: &Context) {
         if hit(ctx,Modifiers::COMMAND,Key::Plus) || hit(ctx,Modifiers::COMMAND,Key::Equals) { v.mesh.grow(); }
         if hit(ctx,Modifiers::COMMAND,Key::Minus) { v.mesh.shrink(); }
         let none = Modifiers::NONE;
-        for k in [Key::G,Key::S] {
+        if v.op.is_none() {
+            if hit(ctx,Modifiers::COMMAND,Key::Z) && let Some(m) = v.hist.pop() { v.mesh = m; }
+            if hit(ctx,none,Key::E) {
+                v.mark();
+                v.mesh.extrude(0.5);
+            }
+            if hit(ctx,none,Key::Delete) {
+                v.mark();
+                v.mesh.delete();
+            }
+        }
+        for (n,k) in [(1,Key::Num1),(2,Key::Num2),(3,Key::Num3)] {
+            if hit(ctx,none,k) { v.mode = n; }
+        }
+        for k in [Key::G,Key::S,Key::R] {
             if hit(ctx,none,k) && v.op.is_none() && let Some(p) = ctx.pointer_latest_pos() {
+                v.mark();
                 v.op = Some((k,v.mesh.clone(),p));
                 v.axis = None;
             }
@@ -47,7 +71,7 @@ pub fn keys(ctx: &Context) {
             let all = !v.mesh.sel.iter().all(|s| *s);
             v.mesh.sel.fill(all);
         }
-        if hit(ctx,none,Key::M) && v.op.is_none() { v.mesh.mirror(v.axis.unwrap_or(0)); }
+        if hit(ctx,none,Key::M) && v.op.is_none() { v.mark(); v.mesh.mirror(v.axis.unwrap_or(0)); }
         if hit(ctx,none,Key::Escape) && let Some((_,base,_)) = v.op.take() { v.mesh = base; }
     }
     save(ctx,v);
@@ -59,14 +83,26 @@ pub fn show(app: &mut crate::app::App,ctx: &Context) {
     let mut open = true;
     egui::Window::new("3D mesh").open(&mut open).default_size([480.0,420.0]).show(ctx,|ui| {
         ui.horizontal(|ui| {
-            if ui.button("New cube").clicked() {
-                v.mesh = Mesh::cube();
-                v.op = None;
+            for (label,make) in [("Cube",Mesh::cube as fn() -> Mesh),("Sphere",Mesh::sphere),("Cone",Mesh::cone),("Cylinder",Mesh::cylinder)] {
+                if ui.button(label).clicked() {
+                    v.mark();
+                    v.mesh = make();
+                    v.op = None;
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if ui.button("Import OBJ").clicked() && let Some(path) = rfd::FileDialog::new().add_filter("OBJ",&["obj"]).pick_file() {
+                let small = std::fs::metadata(&path).is_ok_and(|m| m.len()<8_000_000);
+                if small && let Some(m) = std::fs::read_to_string(&path).ok().and_then(|t| Mesh::from_obj(&t)) {
+                    v.mark();
+                    v.mesh = m;
+                    v.op = None;
+                }
             }
             ui.checkbox(&mut v.soft,"Proportional (O)");
             ui.add(egui::Slider::new(&mut v.radius,0.1..=8.0).text("size"));
         });
-        ui.label("Click/Shift select, A all, G move, S scale, X/Y/Z axis, M mirror, Ctrl +/- more/less, right-drag orbit");
+        ui.label("1/2/3 vert/edge/face, A all, G move, R rotate, S scale, E extrude, Del, Ctrl+Z, X/Y/Z axis, M mirror, Ctrl +/- more/less, right-drag orbit");
         ui.horizontal_wrapped(|ui| {
             ui.text_edit_singleline(&mut v.name);
             if ui.button("Save to document").clicked() {
@@ -102,6 +138,8 @@ pub fn show(app: &mut crate::app::App,ctx: &Context) {
             let radius = if v.soft { v.radius } else { 0.0 };
             if *k==Key::G {
                 m.grab([0,1,2].map(|a| if lock(a) { right[a]*d.x-up[a]*d.y } else { 0.0 }),radius);
+            } else if *k==Key::R {
+                m.rotate(v.axis.map_or(fwd,|a| [0,1,2].map(|i| if i==a { 1.0 } else { 0.0 })),d.x);
             } else {
                 let f = 1.0+d.x-d.y;
                 m.scale([0,1,2].map(|a| if lock(a) { f } else { 1.0 }),radius);
@@ -122,8 +160,16 @@ pub fn show(app: &mut crate::app::App,ctx: &Context) {
         }
         if res.clicked() && v.op.take().is_none() && let Some(at) = res.interact_pointer_pos() {
             if !ui.input(|i| i.modifiers.shift) { v.mesh.sel.fill(false); }
-            let near = pts.iter().enumerate().min_by(|a,b| a.1.distance(at).total_cmp(&b.1.distance(at)));
-            if let Some((i,p)) = near && p.distance(at)<12.0 { v.mesh.sel[i] = !v.mesh.sel[i]; }
+            let groups: Vec<Vec<usize>> = match v.mode {
+                2 => v.mesh.faces.iter().flat_map(|f| (0..f.len()).map(|k| vec![f[k],f[(k+1)%f.len()]])).collect(),
+                3 => v.mesh.faces.clone(),
+                _ => (0..pts.len()).map(|i| vec![i]).collect(),
+            };
+            let dist = |g: &Vec<usize>| (g.iter().fold(vec2(0.0,0.0),|s,&i| s+pts[i].to_vec2())/g.len() as f32).to_pos2().distance(at);
+            if let Some(g) = groups.iter().min_by(|a,b| dist(a).total_cmp(&dist(b))) && dist(g)<20.0 {
+                let on = !g.iter().all(|&i| v.mesh.sel[i]);
+                g.iter().for_each(|&i| v.mesh.sel[i] = on);
+            }
         }
     });
     v.open = open;

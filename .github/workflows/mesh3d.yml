@@ -16,15 +16,18 @@ jobs:
       - uses: rui314/setup-mold@v1
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-      - shell: bash
-        run: cargo test -p anicraft-mesh3d -p anicraft-engine mesh 2>&1 | tee -a out.log
-      - shell: bash
-        run: cargo build -p anicraft 2>&1 | tee -a out.log
-      - if: failure()
+      - name: build and test
+        shell: bash
         run: |
-          m=$(grep -E -A7 '^(error|thread .* panicked)' out.log | head -c 3000)
-          echo "::error::${m//$'\n'/%0A}"
+          set -o pipefail
+          { cargo build -p anicraft -p anicraft-engine -p anicraft-mesh3d && cargo test -p anicraft -p anicraft-engine -p anicraft-mesh3d --lib mesh; } 2>&1 | tee log.txt || {
+            msg=$(grep -E -A12 '^error|panicked' log.txt | head -60)
+            echo "::error::${msg//$'\n'/%0A}"
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: anicraft-linux
