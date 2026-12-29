@@ -36,6 +36,7 @@ mod colour_panel;
 mod array_gizmo;
 mod array_panel;
 mod mesh3d_ui;
+mod scene3d_ui;
 mod envelope;
 mod find_panel;
 mod font_fallback;

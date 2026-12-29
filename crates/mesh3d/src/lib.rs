@@ -1,3 +1,5 @@
+pub mod scene;
+
 pub type V3 = [f32;3];
 
 #[derive(Clone,Debug,Default,PartialEq,serde::Serialize,serde::Deserialize)]

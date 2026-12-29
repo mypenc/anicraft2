@@ -13,6 +13,7 @@ struct View {
     op: Option<(Key,Mesh,Pos2)>, //modal G or S
     axis: Option<usize>,
     name: String,
+    scene: bool,
     mode: u8, //1 vert, 2 edge, 3 face
     hist: Vec<Mesh>,
 }
@@ -25,7 +26,7 @@ impl View {
 }
 
 fn load(ctx: &Context) -> View {
-    ctx.data_mut(|d| d.get_temp(Id::new("mesh3d"))).unwrap_or_else(|| View{open: false, hover: false, mesh: Mesh::cube(), yaw: 0.6, pitch: 0.5, soft: false, radius: 2.0, op: None, axis: None, name: "Mesh".into(), mode: 1, hist: Vec::new()})
+    ctx.data_mut(|d| d.get_temp(Id::new("mesh3d"))).unwrap_or_else(|| View{open: false, hover: false, mesh: Mesh::cube(), yaw: 0.6, pitch: 0.5, soft: false, radius: 2.0, op: None, axis: None, name: "Mesh".into(), scene: false, mode: 1, hist: Vec::new()})
 }
 fn save(ctx: &Context,v: View) {
     ctx.data_mut(|d| d.insert_temp(Id::new("mesh3d"),v));
@@ -104,6 +105,7 @@ pub fn show(app: &mut crate::app::App,ctx: &Context) {
                     v.op = None;
                 }
             }
+            ui.checkbox(&mut v.scene,"Scene");
             ui.checkbox(&mut v.soft,"Proportional (O)");
             ui.add(egui::Slider::new(&mut v.radius,0.1..=8.0).text("size"));
         });
@@ -178,5 +180,6 @@ pub fn show(app: &mut crate::app::App,ctx: &Context) {
         }
     });
     v.open = open;
+    if v.scene { crate::scene3d_ui::show(app,ctx,&v.mesh,&mut v.scene); }
     save(ctx,v);
 }

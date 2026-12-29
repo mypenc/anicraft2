@@ -28,6 +28,7 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         c("library.new_folder", "New Folder", "", None, "{name? (default: the next free “Folder n”), parent?: folder id} → {folder, name}; names are unique within a folder (case aside) and can't hold “/”", true, new_folder),
         c("library.save_mesh", "Save 3D Mesh", "", None, "{name, mesh: {verts, faces}} saves a 3D mesh in the document, replacing one of the same name", true, save_mesh),
+        c("library.set_scene", "Edit 3D Scene", "", None, "{scene: {objs, cam}} replaces the document's 3D scene", true, set_scene),
         c("library.rename", "Rename", "", None, "{symbol | bitmap | sound | folder: id, name} renames a Library item or folder; the name must be free in its folder (case aside) and can't hold “/”", true, rename),
         c("library.move", "Move to Folder", "", None, "{items: [{symbol | bitmap | sound | folder: id}, ..], to: folder id | null (the top level)} moves items and folders (with what they hold) into a folder; a folder can't go inside itself, and a name the folder already has stops the move", true, move_to),
         c("library.duplicate", "Duplicate Symbol", "", None, "{symbol, name? (default: “<name> copy”)} → {symbol, name}: a copy in the same folder, with its own layers and elements and no linkage class", true, duplicate),
@@ -221,6 +222,13 @@ fn new_folder(s: &mut Session, p: &Value) -> Result<Value> {
     let id = FolderId(s.doc.alloc_id());
     Arc::make_mut(&mut s.doc.library_tree).folders.push(LibraryFolder { id, name: name.clone(), parent });
     Ok(json!({"folder": id.0, "name": name}))
+}
+
+fn set_scene(s: &mut Session, p: &Value) -> Result<Value> {
+    let scene = p.get("scene").and_then(|v| serde_json::from_value::<anicraft_mesh3d::scene::Scene>(v.clone()).ok()).and_then(|v| v.checked());
+    let Some(scene) = scene else { return Err(EngineError::Param("scene is missing or invalid".into())) };
+    Arc::make_mut(&mut s.doc.library_tree).scene = scene;
+    Ok(json!({}))
 }
 
 fn save_mesh(s: &mut Session, p: &Value) -> Result<Value> {
