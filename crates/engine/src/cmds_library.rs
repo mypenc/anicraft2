@@ -31,6 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
         c("library.save_3d", "Save 3D Item", "", None, "{name, flat: true for meshD | false for threeD, scene: {objs, cam}} → {symbol, name}: saves a 3D library item, replacing the 3D item of that name", true, save_3d),
         c("library.import_obj", "Import OBJ as meshD", "", None, "{name, obj: OBJ text, texture?: base64 image} → {symbol, name, bitmap?}: a meshD item; the texture becomes a library bitmap", true, import_obj),
         c("library.set_material", "Set meshD Material", "", None, "{symbol, object?: index (default 0), tex: {Bitmap: id} | {Graphic: id} | null, color?: [r, g, b], glow?: emission strength}", true, set_material),
+        c("library.set_uvs", "Edit meshD UVs", "", None, "{symbol, object?: index (default 0), uvs: per face, per corner [u, v]}", true, set_uvs),
         c("library.set_scene", "Edit 3D Scene", "", None, "{scene: {objs, cam}} replaces the document's 3D scene", true, set_scene),
         c("library.rename", "Rename", "", None, "{symbol | bitmap | sound | folder: id, name} renames a Library item or folder; the name must be free in its folder (case aside) and can't hold “/”", true, rename),
         c("library.move", "Move to Folder", "", None, "{items: [{symbol | bitmap | sound | folder: id}, ..], to: folder id | null (the top level)} moves items and folders (with what they hold) into a folder; a folder can't go inside itself, and a name the folder already has stops the move", true, move_to),
@@ -304,6 +305,18 @@ fn set_material(s: &mut Session, p: &Value) -> Result<Value> {
     }
     obj.color = color.or(obj.color);
     obj.glow = glow.or(obj.glow);
+    Ok(json!({}))
+}
+
+fn set_uvs(s: &mut Session, p: &Value) -> Result<Value> {
+    let symbol = p.get("symbol").and_then(Value::as_u64).ok_or_else(|| EngineError::Param("symbol is required".into()))?;
+    let object = p.get("object").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let uvs = p.get("uvs").and_then(|v| serde_json::from_value::<Vec<Vec<[f32; 2]>>>(v.clone()).ok()).ok_or_else(|| EngineError::Param("uvs is missing or invalid".into()))?;
+    let obj = Arc::make_mut(&mut s.doc.library_tree).items3d.get_mut(&symbol).and_then(|i| i.scene.objs.get_mut(object));
+    let Some(obj) = obj else { return Err(EngineError::Param("no such 3D object".into())) };
+    let mut mesh = obj.mesh.clone();
+    mesh.uvs = uvs;
+    obj.mesh = mesh.checked().ok_or_else(|| EngineError::Param("uvs don't fit the mesh".into()))?;
     Ok(json!({}))
 }
 

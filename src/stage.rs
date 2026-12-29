@@ -518,6 +518,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // While a symbol is open (ADR 0045), tools and overlays work in its space, which the stage
     // shows moved and scaled where its instance stands.
     let (origin, zoom) = edit_space(st_origin, st_zoom);
+    crate::uv_ui::overlay(app, ui.ctx(), origin, zoom, canvas);
     let to_screen = |p: Vec2| pos2(origin.x + p.x * zoom, origin.y + p.y * zoom);
     let to_stage = |p: Pos2| pos2((p.x - origin.x) / zoom, (p.y - origin.y) / zoom);
     let painter = ui.painter_at(canvas);
