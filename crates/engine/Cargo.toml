@@ -8,6 +8,7 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+anicraft-mesh3d.workspace = true
 anicraft-geom.workspace = true
 anicraft-doc.workspace = true
 anicraft-render.workspace = true

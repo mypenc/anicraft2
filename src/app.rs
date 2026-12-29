@@ -5486,7 +5486,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        crate::mesh3d_ui::show(ui.ctx());
+        crate::mesh3d_ui::show(self,&ui.ctx().clone());
         #[cfg(not(target_arch = "wasm32"))]
         if frame.wgpu_render_state().is_some() {
             crate::gpu_watch::check_device();

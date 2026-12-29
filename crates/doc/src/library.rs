@@ -60,11 +60,13 @@ pub struct LibraryTree {
     /// The folder each item is in. An item not listed is at the top level.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "placed_list")]
     pub placed: BTreeMap<LibraryItem, FolderId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub meshes: BTreeMap<String, anicraft_mesh3d::Mesh>,
 }
 
 impl LibraryTree {
     pub fn is_empty(&self) -> bool {
-        self.folders.is_empty() && self.placed.is_empty()
+        self.folders.is_empty() && self.placed.is_empty() && self.meshes.is_empty()
     }
 }
 

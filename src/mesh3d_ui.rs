@@ -12,10 +12,11 @@ struct View {
     radius: f32,
     op: Option<(Key,Mesh,Pos2)>, //modal G or S
     axis: Option<usize>,
+    name: String,
 }
 
 fn load(ctx: &Context) -> View {
-    ctx.data_mut(|d| d.get_temp(Id::new("mesh3d"))).unwrap_or_else(|| View{open: false, hover: false, mesh: Mesh::cube(), yaw: 0.6, pitch: 0.5, soft: false, radius: 2.0, op: None, axis: None})
+    ctx.data_mut(|d| d.get_temp(Id::new("mesh3d"))).unwrap_or_else(|| View{open: false, hover: false, mesh: Mesh::cube(), yaw: 0.6, pitch: 0.5, soft: false, radius: 2.0, op: None, axis: None, name: "Mesh".into()})
 }
 fn save(ctx: &Context,v: View) {
     ctx.data_mut(|d| d.insert_temp(Id::new("mesh3d"),v));
@@ -52,7 +53,7 @@ pub fn keys(ctx: &Context) {
     save(ctx,v);
 }
 
-pub fn show(ctx: &Context) {
+pub fn show(app: &mut crate::app::App,ctx: &Context) {
     let mut v = load(ctx);
     if !v.open { return; }
     let mut open = true;
@@ -66,6 +67,19 @@ pub fn show(ctx: &Context) {
             ui.add(egui::Slider::new(&mut v.radius,0.1..=8.0).text("size"));
         });
         ui.label("Click/Shift select, A all, G move, S scale, X/Y/Z axis, M mirror, Ctrl +/- more/less, right-drag orbit");
+        ui.horizontal_wrapped(|ui| {
+            ui.text_edit_singleline(&mut v.name);
+            if ui.button("Save to document").clicked() {
+                app.run("library.save_mesh",serde_json::json!({"name": v.name, "mesh": v.mesh}));
+            }
+            for (name,m) in &app.s.doc.library_tree.meshes {
+                if ui.button(name).clicked() && let Some(m) = m.clone().checked() {
+                    v.mesh = m;
+                    v.name = name.clone();
+                    v.op = None;
+                }
+            }
+        });
         let size = ui.available_size().max(vec2(320.0,260.0));
         let (res,paint) = ui.allocate_painter(size,Sense::click_and_drag());
         v.hover = res.hovered();

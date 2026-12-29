@@ -21,6 +21,7 @@ anicraft-actions.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+anicraft-mesh3d.workspace = true
 
 [lints]
 workspace = true

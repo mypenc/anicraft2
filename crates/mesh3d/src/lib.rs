@@ -1,9 +1,10 @@
 pub type V3 = [f32;3];
 
-#[derive(Clone,Debug,Default)]
+#[derive(Clone,Debug,Default,PartialEq,serde::Serialize,serde::Deserialize)]
 pub struct Mesh {
     pub verts: Vec<V3>,
     pub faces: Vec<Vec<usize>>,
+    #[serde(skip)]
     pub sel: Vec<bool>,
 }
 
@@ -12,6 +13,15 @@ impl Mesh {
         let verts = (0..8).map(|i| [0,1,2].map(|a| if i>>a&1==1 {1.0} else {-1.0})).collect();
         let faces = [[0,4,6,2],[1,3,7,5],[0,1,5,4],[2,6,7,3],[0,2,3,1],[4,5,7,6]];
         Self{verts, faces: faces.iter().map(|f| f.to_vec()).collect(), sel: vec![false;8]}
+    }
+    // rejects untrusted data that would break editing, and rebuilds the selection
+    pub fn checked(mut self) -> Option<Self> {
+        let n = self.verts.len();
+        if n>20_000 || self.faces.len()>20_000 { return None; }
+        if self.faces.iter().any(|f| f.len()<3 || f.len()>64 || f.iter().any(|&i| i>=n)) { return None; }
+        if self.verts.iter().flatten().any(|c| !c.is_finite()) { return None; }
+        self.sel = vec![false;n];
+        Some(self)
     }
     pub fn select(&mut self,ids: &[usize]) {
         for &i in ids {

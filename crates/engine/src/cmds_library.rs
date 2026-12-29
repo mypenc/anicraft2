@@ -27,6 +27,7 @@ pub fn specs() -> Vec<CommandSpec> {
             new_symbol,
         ),
         c("library.new_folder", "New Folder", "", None, "{name? (default: the next free “Folder n”), parent?: folder id} → {folder, name}; names are unique within a folder (case aside) and can't hold “/”", true, new_folder),
+        c("library.save_mesh", "Save 3D Mesh", "", None, "{name, mesh: {verts, faces}} saves a 3D mesh in the document, replacing one of the same name", true, save_mesh),
         c("library.rename", "Rename", "", None, "{symbol | bitmap | sound | folder: id, name} renames a Library item or folder; the name must be free in its folder (case aside) and can't hold “/”", true, rename),
         c("library.move", "Move to Folder", "", None, "{items: [{symbol | bitmap | sound | folder: id}, ..], to: folder id | null (the top level)} moves items and folders (with what they hold) into a folder; a folder can't go inside itself, and a name the folder already has stops the move", true, move_to),
         c("library.duplicate", "Duplicate Symbol", "", None, "{symbol, name? (default: “<name> copy”)} → {symbol, name}: a copy in the same folder, with its own layers and elements and no linkage class", true, duplicate),
@@ -220,6 +221,17 @@ fn new_folder(s: &mut Session, p: &Value) -> Result<Value> {
     let id = FolderId(s.doc.alloc_id());
     Arc::make_mut(&mut s.doc.library_tree).folders.push(LibraryFolder { id, name: name.clone(), parent });
     Ok(json!({"folder": id.0, "name": name}))
+}
+
+fn save_mesh(s: &mut Session, p: &Value) -> Result<Value> {
+    let name = str_req(p, "name")?.to_string();
+    let mesh = p.get("mesh").and_then(|m| serde_json::from_value::<anicraft_mesh3d::Mesh>(m.clone()).ok()).and_then(|m| m.checked());
+    let Some(mesh) = mesh else { return Err(EngineError::Param("mesh is missing or invalid".into())) };
+    if name.is_empty() || name.len() > 128 || (s.doc.library_tree.meshes.len() >= 256 && !s.doc.library_tree.meshes.contains_key(&name)) {
+        return Err(EngineError::Param("bad mesh name, or too many meshes".into()));
+    }
+    Arc::make_mut(&mut s.doc.library_tree).meshes.insert(name.clone(), mesh);
+    Ok(json!({"name": name}))
 }
 
 pub(crate) fn rename(s: &mut Session, p: &Value) -> Result<Value> {

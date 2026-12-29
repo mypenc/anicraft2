@@ -319,6 +319,7 @@ dependencies = [
  "anicraft-actions",
  "anicraft-audio",
  "anicraft-geom",
+ "anicraft-mesh3d",
  "craft-ease",
  "craft-image-codecs",
  "craft-mime",
@@ -335,6 +336,7 @@ dependencies = [
  "anicraft-fla",
  "anicraft-geom",
  "anicraft-lottie",
+ "anicraft-mesh3d",
  "anicraft-plugins",
  "anicraft-render",
  "anicraft-svg",
@@ -434,6 +436,9 @@ dependencies = [
 [[package]]
 name = "anicraft-mesh3d"
 version = "0.4.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "anicraft-plugins"
